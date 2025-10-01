@@ -18,31 +18,27 @@ if len(clean_sys_path) < original_path_count:
 # =============================================================================
 
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import messagebox
 from tkinterdnd2 import TkinterDnD 
 from src.ui import MainAppWindow
 from src.utils import resource_path
 from PIL import Image, ImageTk
-
-# --- INICIO DEL CÓDIGO DE TUFUP ---
 import os
 import tempfile
 from tufup.client import Client
 from version import __version__
 
+# --- INICIO DEL CÓDIGO DE TUFUP ---
+APP_NAME = 'SpectraConverter'
+
 def check_for_updates():
-    APP_NAME = 'SpectraConverter'
-    
-    # Directorio donde se ejecuta el .exe
+    # Directorio donde se ejecuta el .exe o el script
     if getattr(sys, 'frozen', False):
         current_dir = os.path.dirname(sys.executable)
     else:
         current_dir = os.path.dirname(__file__)
 
-    # Directorio para descargar los metadatos de actualización
     metadata_dir = tempfile.mkdtemp()
-    
-    # Directorio donde guardamos el 'root.json' de confianza dentro del .exe
     local_metadata_dir = os.path.join(current_dir, 'metadata')
 
     client = Client(
@@ -54,12 +50,10 @@ def check_for_updates():
         local_metadata_dir=local_metadata_dir
     )
     
-    # Comprueba si hay actualizaciones
     if client.check_for_updates():
         latest_version = client.get_latest_version()
         if messagebox.askyesno("Actualización Disponible", f"Hay una nueva versión ({latest_version}) disponible. ¿Quieres descargar e instalar?"):
-            client.update() # Descarga, instala y reinicia.
-
+            client.update()  # Descarga, instala y reinicia.
 # --- FIN DEL CÓDIGO DE TUFUP ---
 
 
@@ -128,12 +122,14 @@ def main():
     root.after(4000, launch_main_app)
     root.mainloop()
 
+
 if __name__ == "__main__":
-    # Solo comprobamos si es un .exe para no hacerlo en desarrollo
+    # --- PRIMER PASO: comprobar actualización antes del splash ---
     if getattr(sys, 'frozen', False):
         try:
             check_for_updates()
         except Exception as e:
-            # Usamos un messagebox para que el usuario vea el error si algo falla
             messagebox.showerror("Error de Actualización", f"No se pudo comprobar si hay actualizaciones:\n\n{e}")
+    
+    # --- SEGUNDO PASO: arrancar la app ---
     main()
