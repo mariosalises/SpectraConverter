@@ -3,10 +3,6 @@
 import pandas as pd
 from scipy.signal import savgol_filter
 from .pybaselines_local import airpls
-import warnings
-
-warnings.filterwarnings("ignore", "overflow encountered in exp", RuntimeWarning)
-
 def process_spectrum(dataframe, processing_steps):
     """
     Aplica una serie de pasos de procesamiento a un dataframe.

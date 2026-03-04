@@ -34,6 +34,13 @@ def airpls(data, lam=1e7, p=0.01, max_iter=50, tol=1e-3, weights=None):
     else:
         w = np.array(weights)
 
+    if lam <= 0:
+        raise ValueError("El parámetro 'lam' debe ser mayor que 0.")
+    if not 0 < p < 1:
+        raise ValueError("El parámetro 'p' debe estar entre 0 y 1.")
+
+    eps = np.finfo(float).eps
+
     for i in range(1, max_iter + 1):
         baseline = _whittaker_smooth(data, lam, D, w)
         residual = data - baseline
@@ -46,11 +53,19 @@ def airpls(data, lam=1e7, p=0.01, max_iter=50, tol=1e-3, weights=None):
             break
         
         # Lógica para recalcular los pesos
-        d_sum = np.sum(np.abs(residual_neg))
-        w_new = np.where(residual >= 0, 0, np.exp(i * residual / d_sum))
+        d_sum = np.sum(np.abs(residual_neg)) + eps
+
+        # airPLS: damos poco peso a residuos positivos (p) y reforzamos
+        # residuos negativos, que son los que indican zonas de línea base.
+        w_new = np.full(y_len, p, dtype=float)
+        neg_mask = residual < 0
+        w_new[neg_mask] = np.exp(i * np.abs(residual[neg_mask]) / d_sum)
+
+        # Evita valores extremos de pesos en señales con mucho ruido.
+        w_new = np.clip(w_new, p, 1e6)
 
         # Comprueba la convergencia
-        w_norm = np.linalg.norm(w - w_new) / np.linalg.norm(w)
+        w_norm = np.linalg.norm(w - w_new) / (np.linalg.norm(w) + eps)
         if w_norm < tol:
             break
         

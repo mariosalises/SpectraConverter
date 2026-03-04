@@ -48,6 +48,8 @@ class MainAppWindow:
         self.current_exp_type = None
         self.last_clicked_index = None
         self.processing_applied = False
+        self.current_plot_uses_processed = False
+        self.table_row_to_index = {}
 
         self.status_var = tk.StringVar(value="Listo para cargar archivos.")
         status_bar = ttk.Label(self.root, textvariable=self.status_var, relief="sunken", padding=5, style='Status.TLabel')
@@ -100,8 +102,11 @@ class MainAppWindow:
         self.root.after(10, self.center_window)
         self.load_frame.pack_forget()
         self.processing_frame.pack(expand=True, fill="both")
+        self.current_plot_uses_processed = False
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
         self._populate_spectra_list()
+        self._sync_table_selector()
+        self._refresh_data_table()
         
     def create_load_widgets(self):
         main_frame_content = ttk.Frame(self.load_frame, padding="10", style='TFrame')
@@ -114,9 +119,9 @@ class MainAppWindow:
         control_panel = ttk.Frame(self.processing_frame, width=350, style='TFrame', padding=10)
         control_panel.pack(side="left", fill="y", padx=(5,0), pady=5)
         control_panel.pack_propagate(False)
-        plot_panel = ttk.Frame(self.processing_frame, style='TFrame', padding=10)
-        plot_panel.pack(side="right", expand=True, fill="both", padx=(0,5), pady=5)
-        
+        view_panel = ttk.Frame(self.processing_frame, style='TFrame', padding=10)
+        view_panel.pack(side="right", expand=True, fill="both", padx=(0,5), pady=5)
+
         action_frame = ttk.Frame(control_panel, style='TFrame')
         action_frame.pack(side="bottom", fill="x", pady=(10,0))
         apply_button = ttk.Button(action_frame, text="Aplicar Cambios", command=self._on_apply_processing)
@@ -128,7 +133,7 @@ class MainAppWindow:
 
         scrollable_content_frame = ttk.Frame(control_panel, style='TFrame')
         scrollable_content_frame.pack(side="top", fill="both", expand=True)
-        
+
         ttk.Label(scrollable_content_frame, text="1. Elige el tipo de experimento:", font=('Arial', 12, 'bold')).pack(anchor="w", fill="x")
         exp_type_frame = ttk.Frame(scrollable_content_frame, style='TFrame')
         exp_type_frame.pack(fill="x", pady=10)
@@ -136,13 +141,13 @@ class MainAppWindow:
         uv_vis_button.pack(side="left", fill="x", expand=True, padx=2)
         lumi_button = ttk.Button(exp_type_frame, text="Luminiscencia", style='Big.TButton', command=lambda: self._show_processing_options('lumi'))
         lumi_button.pack(side="right", fill="x", expand=True, padx=2)
-        
+
         self.options_container = ttk.Frame(scrollable_content_frame, style='TFrame')
         self.options_container.pack(fill="x", pady=10)
-        
+
         list_frame = ttk.LabelFrame(scrollable_content_frame, text="2. Selecciona espectros", padding=10)
         list_frame.pack(fill="both", expand=True, pady=10)
-        
+
         self.spectra_list_canvas = tk.Canvas(list_frame, background="#FFFFFF", highlightthickness=0)
         list_scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.spectra_list_canvas.yview)
         self.scrollable_frame = ttk.Frame(self.spectra_list_canvas, style='White.TFrame')
@@ -150,8 +155,49 @@ class MainAppWindow:
         self.spectra_list_canvas.configure(yscrollcommand=list_scrollbar.set)
         list_scrollbar.pack(side="right", fill="y")
         self.spectra_list_canvas.pack(side="left", fill="both", expand=True)
-        
-        self.plotter = data_plotter.SpectraPlotter(plot_panel)
+
+        self.view_notebook = ttk.Notebook(view_panel)
+        self.view_notebook.pack(fill="both", expand=True)
+
+        plot_tab = ttk.Frame(self.view_notebook, style='TFrame')
+        table_tab = ttk.Frame(self.view_notebook, style='TFrame')
+        self.view_notebook.add(plot_tab, text="Gráfico")
+        self.view_notebook.add(table_tab, text="Tabla de Datos")
+
+        table_controls = ttk.Frame(table_tab, style='TFrame')
+        table_controls.pack(fill="x", padx=5, pady=(5, 8))
+        ttk.Label(table_controls, text="Espectro:").pack(side="left")
+
+        self.table_spectrum_var = tk.StringVar()
+        self.table_spectrum_selector = ttk.Combobox(table_controls, textvariable=self.table_spectrum_var, state="readonly", width=36)
+        self.table_spectrum_selector.pack(side="left", padx=6)
+        self.table_spectrum_selector.bind("<<ComboboxSelected>>", lambda _e: self._refresh_data_table())
+
+        self.table_source_var = tk.StringVar(value="Vista: datos crudos")
+        ttk.Label(table_controls, textvariable=self.table_source_var).pack(side="left", padx=8)
+
+        table_grid_frame = ttk.Frame(table_tab, style='TFrame')
+        table_grid_frame.pack(fill="both", expand=True, padx=5, pady=(0, 5))
+
+        self.data_table = ttk.Treeview(table_grid_frame, columns=("wavelength", "intensity"), show="headings", selectmode="browse")
+        self.data_table.heading("wavelength", text="Longitud de onda (nm)")
+        self.data_table.heading("intensity", text="Intensidad / Absorbancia")
+        self.data_table.column("wavelength", width=170, anchor="e")
+        self.data_table.column("intensity", width=170, anchor="e")
+
+        y_scroll = ttk.Scrollbar(table_grid_frame, orient="vertical", command=self.data_table.yview)
+        x_scroll = ttk.Scrollbar(table_grid_frame, orient="horizontal", command=self.data_table.xview)
+        self.data_table.configure(yscrollcommand=y_scroll.set, xscrollcommand=x_scroll.set)
+
+        self.data_table.grid(row=0, column=0, sticky="nsew")
+        y_scroll.grid(row=0, column=1, sticky="ns")
+        x_scroll.grid(row=1, column=0, sticky="ew")
+        table_grid_frame.columnconfigure(0, weight=1)
+        table_grid_frame.rowconfigure(0, weight=1)
+
+        self.data_table.bind("<Double-1>", self._on_table_cell_double_click)
+
+        self.plotter = data_plotter.SpectraPlotter(plot_tab)
 
     def setup_drop_zone_events(self):
         self.drop_zone.drop_target_register(DND_FILES)
@@ -241,6 +287,7 @@ class MainAppWindow:
         self.scrollable_frame.update_idletasks()
         self.spectra_list_canvas.config(scrollregion=self.spectra_list_canvas.bbox("all"))
         self.last_clicked_index = None
+        self._sync_table_selector()
 
     def _on_spectrum_click(self, event, filename):
         current_index = self.ordered_filenames.index(filename)
@@ -262,6 +309,8 @@ class MainAppWindow:
             else:
                 self._update_single_line_visibility(filename)
                 self.last_clicked_index = current_index
+            self._sync_table_selector()
+            self._refresh_data_table()
         
         event.widget.after_idle(process_click)
 
@@ -276,6 +325,122 @@ class MainAppWindow:
         for filename, var in self.spectra_vars.items():
             self.plotter.toggle_spectrum_visibility(filename, var.get())
         self.plotter.redraw_legend_and_canvas()
+
+    def _selected_filenames(self):
+        return [filename for filename, var in self.spectra_vars.items() if var.get()]
+
+    def _get_spectrum_by_name(self, filename):
+        for spectrum in self.loaded_spectra:
+            if spectrum['filename'] == filename:
+                return spectrum
+        return None
+
+    def _get_df_for_current_view(self, spectrum):
+        if self.current_plot_uses_processed and spectrum['processed_dataframe'] is not None:
+            return spectrum['processed_dataframe']
+        return spectrum['dataframe']
+
+    def _sync_table_selector(self):
+        if not hasattr(self, 'table_spectrum_selector'):
+            return
+
+        selected = self._selected_filenames() if hasattr(self, 'spectra_vars') else []
+        if not selected:
+            selected = [spec['filename'] for spec in self.loaded_spectra]
+
+        self.table_spectrum_selector['values'] = selected
+        current_value = self.table_spectrum_var.get()
+        if selected:
+            if current_value not in selected:
+                self.table_spectrum_var.set(selected[0])
+        else:
+            self.table_spectrum_var.set('')
+
+    def _refresh_data_table(self):
+        if not hasattr(self, 'data_table'):
+            return
+
+        self.table_source_var.set("Vista: datos procesados" if self.current_plot_uses_processed else "Vista: datos crudos")
+
+        for row in self.data_table.get_children():
+            self.data_table.delete(row)
+        self.table_row_to_index = {}
+
+        filename = self.table_spectrum_var.get()
+        if not filename:
+            return
+
+        spectrum = self._get_spectrum_by_name(filename)
+        if spectrum is None:
+            return
+
+        df_to_show = self._get_df_for_current_view(spectrum)
+        max_rows = 6000
+
+        for idx, (_, row) in enumerate(df_to_show.head(max_rows).iterrows()):
+            item = self.data_table.insert('', 'end', values=(f"{row['wavelength']:.6f}", f"{row['intensity']:.6f}"))
+            self.table_row_to_index[item] = idx
+
+        if len(df_to_show) > max_rows:
+            self.status_var.set(f"Mostrando {max_rows} de {len(df_to_show)} puntos en tabla para mantener fluidez.")
+
+    def _on_table_cell_double_click(self, event):
+        row_id = self.data_table.identify_row(event.y)
+        column_id = self.data_table.identify_column(event.x)
+        if not row_id or column_id not in ('#1', '#2'):
+            return
+
+        x, y, width, height = self.data_table.bbox(row_id, column_id)
+        value = self.data_table.set(row_id, column_id)
+
+        editor = ttk.Entry(self.data_table)
+        editor.insert(0, value)
+        editor.select_range(0, tk.END)
+        editor.focus_set()
+        editor.place(x=x, y=y, width=width, height=height)
+
+        def commit_edit(_event=None):
+            new_text = editor.get().strip()
+            editor.destroy()
+            if not new_text:
+                return
+            self._commit_table_edit(row_id, column_id, new_text)
+
+        editor.bind('<Return>', commit_edit)
+        editor.bind('<FocusOut>', commit_edit)
+        editor.bind('<Escape>', lambda _e: editor.destroy())
+
+    def _commit_table_edit(self, row_id, column_id, new_value_text):
+        filename = self.table_spectrum_var.get()
+        spectrum = self._get_spectrum_by_name(filename)
+        if spectrum is None:
+            return
+
+        row_index = self.table_row_to_index.get(row_id)
+        if row_index is None:
+            return
+
+        try:
+            numeric_value = float(new_value_text.replace(',', '.'))
+        except ValueError:
+            messagebox.showwarning("Valor inválido", "Solo se permiten valores numéricos en la tabla.")
+            return
+
+        column_name = 'wavelength' if column_id == '#1' else 'intensity'
+        target_df = self._get_df_for_current_view(spectrum)
+        if row_index >= len(target_df):
+            return
+
+        target_df.iloc[row_index, target_df.columns.get_loc(column_name)] = numeric_value
+
+        if self.current_plot_uses_processed and spectrum['processed_dataframe'] is None:
+            spectrum['processed_dataframe'] = target_df
+
+        self.processing_applied = True
+        self.plotter.plot_spectra(self.loaded_spectra, use_processed=self.current_plot_uses_processed)
+        self._update_full_plot_visibility()
+        self._refresh_data_table()
+        self.status_var.set(f"Dato actualizado en '{filename}' ({column_name}).")
     
     def _show_processing_options(self, exp_type):
         if hasattr(self, 'current_exp_type') and self.current_exp_type == exp_type and self.options_container.winfo_children():
@@ -396,7 +561,15 @@ class MainAppWindow:
                 if method != 'none':
                     processing_steps['method'] = method
                     if method == 'airpls':
-                        processing_steps['params'] = {'lam': self.airpls_lam.get(), 'p': self.airpls_p.get()}
+                        lam_value = self.airpls_lam.get()
+                        p_value = self.airpls_p.get()
+                        if lam_value <= 0:
+                            messagebox.showwarning("Parámetro Inválido", "En airPLS, 'Suavidad (λ)' debe ser mayor que 0.")
+                            return
+                        if not 0 < p_value < 1:
+                            messagebox.showwarning("Parámetro Inválido", "En airPLS, 'Asimetría (p)' debe estar entre 0 y 1.")
+                            return
+                        processing_steps['params'] = {'lam': lam_value, 'p': p_value}
         
         except (ValueError, tk.TclError) as e:
             messagebox.showerror("Error de Parámetro", f"Valor de parámetro inválido: {e}")
@@ -421,7 +594,9 @@ class MainAppWindow:
                 self.root.update_idletasks()
 
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=True)
+        self.current_plot_uses_processed = True
         self._update_full_plot_visibility()
+        self._refresh_data_table()
         self.status_var.set("Procesamiento aplicado con éxito.")
         self.processing_applied = True
 
@@ -530,7 +705,9 @@ class MainAppWindow:
             spec['processed_dataframe'] = None
         
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
+        self.current_plot_uses_processed = False
         self._update_full_plot_visibility()
+        self._refresh_data_table()
         self.status_var.set("Procesamiento restablecido a los datos originales.")
         self.processing_applied = False
 

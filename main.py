@@ -6,7 +6,7 @@ import sys
 CHEMOFFICE_PATH_IDENTIFIER = "PerkinElmer"
 original_path_count = len(sys.path)
 clean_sys_path = [
-    path for path in sys.path 
+    path for path in sys.path
     if CHEMOFFICE_PATH_IDENTIFIER not in path
 ]
 
@@ -17,8 +17,13 @@ if len(clean_sys_path) < original_path_count:
 # --- FIN DEL PARCHE ---
 # =============================================================================
 
+import os
+import tempfile
+import threading
 import tkinter as tk
 from tkinter import messagebox
+<<<<<<< ours
+<<<<<<< ours
 from tkinterdnd2 import TkinterDnD 
 from src.ui import MainAppWindow
 from src.utils import resource_path
@@ -54,6 +59,76 @@ def check_for_updates():
         latest_version = client.get_latest_version()
         if messagebox.askyesno("Actualización Disponible", f"Hay una nueva versión ({latest_version}) disponible. ¿Quieres descargar e instalar?"):
             client.update()  # Descarga, instala y reinicia.
+=======
+from tkinterdnd2 import TkinterDnD
+from src.utils import resource_path
+from PIL import Image, ImageTk
+=======
+from tkinterdnd2 import TkinterDnD
+from src.utils import resource_path
+from PIL import Image, ImageTk
+>>>>>>> theirs
+
+
+# --- INICIO DEL CÓDIGO DE TUFUP ---
+def check_for_updates_async(root):
+    """Comprueba actualizaciones en segundo plano para no bloquear el arranque."""
+
+    def worker():
+        try:
+            from tufup.client import Client
+            from version import __version__
+
+            app_name = "SpectraConverter"
+
+            if getattr(sys, "frozen", False):
+                current_dir = os.path.dirname(sys.executable)
+            else:
+                current_dir = os.path.dirname(__file__)
+
+            metadata_dir = tempfile.mkdtemp()
+            local_metadata_dir = os.path.join(current_dir, "metadata")
+
+            client = Client(
+                app_name=app_name,
+                app_version=__version__,
+                repo_url='https://github.com/mariosalises/SpectraConverter/releases/latest/download',
+                current_dir=current_dir,
+                metadata_dir=metadata_dir,
+                local_metadata_dir=local_metadata_dir
+            )
+
+            if client.check_for_updates():
+                latest_version = client.get_latest_version()
+<<<<<<< ours
+
+                def ask_and_update():
+                    if messagebox.askyesno(
+                        "Actualización Disponible",
+                        f"Hay una nueva versión ({latest_version}) disponible. ¿Quieres descargar e instalar?"
+                    ):
+                        threading.Thread(target=client.update, daemon=True).start()
+
+=======
+
+                def ask_and_update():
+                    if messagebox.askyesno(
+                        "Actualización Disponible",
+                        f"Hay una nueva versión ({latest_version}) disponible. ¿Quieres descargar e instalar?"
+                    ):
+                        threading.Thread(target=client.update, daemon=True).start()
+
+>>>>>>> theirs
+                root.after(0, ask_and_update)
+
+        except Exception as e:
+            print(f"Advertencia: No se pudo comprobar actualizaciones: {e}")
+
+    threading.Thread(target=worker, daemon=True).start()
+<<<<<<< ours
+>>>>>>> theirs
+=======
+>>>>>>> theirs
 # --- FIN DEL CÓDIGO DE TUFUP ---
 
 
@@ -65,7 +140,7 @@ class SplashScreen(tk.Toplevel):
         tk.Toplevel.__init__(self, parent)
         self.parent = parent
 
-        TRANSPARENT_COLOR = '#abcdef' 
+        TRANSPARENT_COLOR = '#abcdef'
         self.overrideredirect(True)
         self.wm_attributes('-transparentcolor', TRANSPARENT_COLOR)
         self.config(bg=TRANSPARENT_COLOR)
@@ -95,7 +170,7 @@ class SplashScreen(tk.Toplevel):
             print(f"ERROR: No se pudo cargar o reescalar la imagen: {e}")
             self.splash_image = None
             self.width, self.height = 450, 250
-            
+
         x = (self.winfo_screenwidth() / 2) - (self.width / 2)
         y = (self.winfo_screenheight() / 2) - (self.height / 2)
         self.geometry(f'{self.width}x{self.height}+{int(x)}+{int(y)}')
@@ -106,24 +181,44 @@ class SplashScreen(tk.Toplevel):
 
 def main():
     """Función principal que lanza el splash y luego la app."""
-    
+
     root = TkinterDnD.Tk()
     root.tk.call('tk', 'scaling', 1.0)
-    root.withdraw() 
-    
+    root.withdraw()
+
     splash = SplashScreen(root)
     splash.update()
 
     def launch_main_app():
         splash.destroy()
-        MainAppWindow(root) 
-        root.deiconify() 
+        # Carga diferida: evita pagar el coste de Matplotlib/UI antes del splash.
+        from src.ui import MainAppWindow
+<<<<<<< ours
 
-    root.after(4000, launch_main_app)
+        MainAppWindow(root)
+        root.deiconify()
+
+        if getattr(sys, 'frozen', False):
+            # Se retrasa para priorizar una apertura inmediata de la interfaz.
+            root.after(1500, lambda: check_for_updates_async(root))
+
+=======
+
+        MainAppWindow(root)
+        root.deiconify()
+
+        if getattr(sys, 'frozen', False):
+            # Se retrasa para priorizar una apertura inmediata de la interfaz.
+            root.after(1500, lambda: check_for_updates_async(root))
+
+>>>>>>> theirs
+    root.after(700, launch_main_app)
     root.mainloop()
 
 
 if __name__ == "__main__":
+<<<<<<< ours
+<<<<<<< ours
     # --- PRIMER PASO: comprobar actualización antes del splash ---
     if getattr(sys, 'frozen', False):
         try:
@@ -132,4 +227,8 @@ if __name__ == "__main__":
             messagebox.showerror("Error de Actualización", f"No se pudo comprobar si hay actualizaciones:\n\n{e}")
     
     # --- SEGUNDO PASO: arrancar la app ---
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
     main()
