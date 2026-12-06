@@ -72,6 +72,8 @@ class ResultadoLectura:
     linea_fin: int = 0        # 1-based, última línea de datos
     avisos: list = field(default_factory=list)
     error: str | None = None
+    # Índice de la columna X que usa cada columna Y (pares X Y X Y...).
+    x_de: dict = field(default_factory=dict)
 
     @property
     def nombre_archivo(self):
@@ -244,6 +246,196 @@ def _rangos(numeros):
     return ', '.join(tramos)
 
 
+_RE_GENERICO = re.compile(r'^(columna|column|col)\s*\d+$', re.IGNORECASE)
+_RE_SUFIJO_NUMERO = re.compile(r'(\.\d+|\s*\d+)$')
+
+
+def _es_unidades(campos):
+    """'(nm)  (u.a.)' o '[s];[a.u.]': todas las celdas no vacías entre paréntesis o corchetes."""
+    llenos = [c for c in campos if c]
+    return bool(llenos) and all(len(c) >= 2 and c[0] + c[-1] in ('()', '[]') for c in llenos)
+
+
+def _es_dato_truncado(campos, k, dec):
+    """'400;;0,3' o '400 0.1' con menos columnas: línea de datos incompleta (no son nombres)."""
+    if not campos or len(campos) > k or _a_numero(campos[0], dec) is None:
+        return False
+    return all(c == '' or _a_numero(c, dec) is not None for c in campos)
+
+
+def _parece_datos(campos, dec):
+    """Algún número y nada que no lo sea (',,402,7' también cuenta)."""
+    llenos = [c for c in campos if c]
+    return bool(llenos) and all(_a_numero(c, dec) is not None for c in llenos)
+
+
+def _vacias_admitidas(campos):
+    """En una línea de nombres solo puede haber celdas vacías encima de X: la primera o las pares."""
+    vacias = [j for j, c in enumerate(campos) if c == '']
+    return not vacias or vacias == [0] or (len(campos) % 2 == 0 and vacias == list(range(0, len(campos), 2)))
+
+
+def _nombres_de_columna(lineas, inicio, k, sep, dec, avisos):
+    """
+    Busca la línea de nombres encima del bloque de datos. Se saltan las
+    líneas de datos truncadas (avisadas aparte) y se admite una fila de
+    unidades entre los nombres y los datos.
+    Devuelve (columnas, celdas originales, índice nombres, índice unidades).
+    """
+    unidades, linea_unidades = None, None
+    for idx in range(inicio - 1, -1, -1):
+        if not lineas[idx].strip():
+            break
+        campos = _campos(lineas[idx], sep)
+        if _es_dato_truncado(campos, k, dec):
+            continue
+        if sep is None and len(campos) != k:
+            # "Wavelength (nm)  Abs": nombres con espacios separados por 2+ espacios o tabulador
+            otros = [_sin_comillas(c) for c in re.split(r'\t|\s{2,}', lineas[idx].strip()) if c.strip()]
+            if len(otros) == k:
+                campos = otros
+        if unidades is None and len(campos) <= k and _es_unidades(campos):
+            campos = campos + [''] * (k - len(campos))
+            unidades, linea_unidades = [c[1:-1].strip() if c else '' for c in campos], idx
+            continue
+        valores = _clasificar(campos, dec)
+        # El primer nombre no puede ser un número; solo puede haber celdas vacías encima de X.
+        if len(campos) == k and any(campos) and valores[0] is None and _vacias_admitidas(campos) \
+                and not all(v is not None for v in valores):
+            columnas = [_separar_unidad(c) if c else Columna(f"Columna {i + 1}")
+                        for i, c in enumerate(campos)]
+            if unidades:
+                columnas = [Columna(c.nombre, c.unidad or u) for c, u in zip(columnas, unidades)]
+                avisos.append(
+                    f"Se han tomado los nombres de columna de la línea {idx + 1} y las unidades de la "
+                    f"línea {linea_unidades + 1}. Si la línea {idx + 1} era un dato de cabecera, revísalo.")
+            return columnas, campos, idx, linea_unidades
+        break
+    if unidades:
+        # Solo hay unidades: nombres genéricos con su unidad.
+        return ([Columna(f"Columna {i + 1}", u) for i, u in enumerate(unidades)],
+                None, None, linea_unidades)
+    return None, None, None, None
+
+
+def _monotona(serie):
+    return serie.is_monotonic_increasing or serie.is_monotonic_decreasing
+
+
+def _base_nombre(texto):
+    """'Wavelength (nm).1' -> 'wavelength (nm)'; 'X2' -> 'x'."""
+    return _RE_SUFIJO_NUMERO.sub('', texto.strip()).strip().lower()
+
+
+def _parece_x(serie, x0):
+    """Monótona estricta en el mismo sentido que X, con paso parecido y rango solapado."""
+    if len(serie) < 3:
+        return False
+    d, d0 = serie.diff().dropna(), x0.diff().dropna()
+    if not ((d > 0).all() and (d0 > 0).all() or (d < 0).all() and (d0 < 0).all()):
+        return False
+    p, p0 = float(d.abs().median()), float(d0.abs().median())
+    if not (0.5 <= p / p0 <= 2):
+        return False
+    lo, hi = max(serie.min(), x0.min()), min(serie.max(), x0.max())
+    menor = min(serie.max() - serie.min(), x0.max() - x0.min())
+    return hi - lo >= 0.5 * menor
+
+
+def _columnas_x(datos, columnas, crudos, avisos):
+    """
+    Decide qué columnas son X. Siempre la primera. Otra columna es X si:
+    - hay nombres y su nombre real (no genérico) coincide con el de la
+      primera; o el patrón es X Y X Y... y los nombres de las X coinciden
+      salvo un número final ('X1'/'X2', 'nm'/'nm.1') o están vacíos
+      (',Abs,,Abs'); o
+    - no hay nombres, el archivo es X Y X Y... y cada X repite exactamente
+      los valores de la primera.
+    Una X sin ninguna Y detrás se omite si repite la primera; si no, se
+    deja como Y. Las columnas que parecen X sin cumplir esto se avisan.
+    Devuelve (columnas_x, columnas_omitidas).
+    """
+    k = datos.shape[1]
+    x0 = datos[0].to_numpy()
+    pares = list(range(2, k, 2)) if k >= 4 and k % 2 == 0 else []
+    candidatas = []
+    if crudos is not None:
+        nombre0 = crudos[0].strip()
+        if nombre0 == '':
+            if pares and all(crudos[j] == '' for j in pares) and all(crudos[j] for j in range(1, k, 2)):
+                candidatas = pares
+        elif not _RE_GENERICO.match(nombre0):
+            iguales = [j for j in range(1, k) if columnas[j].nombre.strip().lower() == columnas[0].nombre.strip().lower()]
+            base = _base_nombre(nombre0)
+            if iguales:
+                candidatas = iguales
+            elif pares and base and all(_base_nombre(crudos[j]) == base for j in pares) \
+                    and not any(_base_nombre(crudos[j]) == base for j in range(1, k, 2)):
+                candidatas = pares
+    elif pares:
+        if all((datos[j].to_numpy() == x0).all() for j in pares) \
+                and not any((datos[j].to_numpy() == x0).all() for j in range(1, k, 2)):
+            candidatas = pares
+
+    columnas_x, omitidas = [0], []
+    for j in candidatas:
+        con_y = j + 1 < k and (j + 1) not in candidatas
+        if con_y:
+            columnas_x.append(j)
+            if not _monotona(datos[j]):
+                avisos.append(f"La columna X {j + 1} no está ordenada (ni creciente ni decreciente).")
+        elif (datos[j].to_numpy() == x0).all():
+            omitidas.append(j)
+            avisos.append(f"La columna {j + 1} repite la X y no tiene ninguna Y detrás: no se ha usado.")
+        else:
+            avisos.append(f"La columna {j + 1} se llama como la X pero no tiene ninguna Y detrás: "
+                          "se ha tratado como una medida más.")
+    if len(columnas_x) > 1:
+        avisos.append(
+            f"Se han detectado {len(columnas_x)} columnas X (columnas {', '.join(str(j + 1) for j in columnas_x)}): "
+            "cada medida usa la X que tiene a su izquierda.")
+    # Una columna justo detrás de una X no puede ser otra X: esa X se quedaría sin Y.
+    dudosas = [j for j in range(2, k) if j not in columnas_x and j not in omitidas and j not in candidatas
+               and (j - 1) not in columnas_x and _parece_x(datos[j], datos[0])]
+    if dudosas:
+        avisos.append(
+            f"Las columnas {', '.join(str(j + 1) for j in dudosas)} parecen otra X (pares X Y con rejillas "
+            "distintas) pero se han leído como medidas contra la primera columna. Revísalo.")
+    return columnas_x, omitidas
+
+
+def _fila_superior(sup, linea, k, columnas_x, x_de, dec):
+    """
+    Etiquetas de la fila encima de los nombres, o {} si esa fila no es de
+    tiempos/muestras (entonces queda como metadato).
+    """
+    if not (2 <= len(sup) <= k) or _RE_CLAVE_VALOR.match(linea) or _es_unidades(sup) \
+            or _parece_datos(sup, dec):
+        return {}
+    sup = sup + [''] * (k - len(sup))
+    if len(columnas_x) > 1:
+        # Pares: etiquetas encima de todas las X y ninguna encima de las Y, o al revés.
+        en_x = [sup[x] for x in columnas_x]
+        en_y = [sup[j] for j in x_de]
+        if all(en_x) and not any(en_y):
+            etiquetas = {j: sup[x] for j, x in x_de.items()}
+        elif all(en_y) and not any(en_x):
+            etiquetas = {j: sup[j] for j in x_de}
+        else:
+            return {}
+    else:
+        if not all(sup[j] for j in x_de):
+            return {}
+        numericos = all(_a_numero(sup[j], dec) is not None for j in x_de)
+        if sup[0] and not (numericos and _a_numero(sup[0], dec) is None):
+            return {}
+        rotulo = sup[0]
+        etiquetas = {j: f"{rotulo} {sup[j]}" if rotulo else sup[j] for j in x_de}
+    if len(set(etiquetas.values())) < 2 and len(etiquetas) >= 2:
+        return {}
+    return etiquetas
+
+
 # --------------------------------------------------------------------------
 # Función principal
 # --------------------------------------------------------------------------
@@ -332,40 +524,48 @@ def leer_archivo(ruta):
     res.cabecera = lineas[:inicio]
     res.pie = lineas[fin + 1:]
 
-    columnas = None
-    linea_nombres = None
-    for idx in range(inicio - 1, -1, -1):
-        if lineas[idx].strip():
-            campos = _campos(lineas[idx], sep)
-            if sep is None and len(campos) != k:
-                # "Wavelength (nm)  Abs": nombres con espacios separados por 2+ espacios o tabulador
-                campos = [_sin_comillas(c) for c in re.split(r'\t|\s{2,}', lineas[idx].strip()) if c.strip()]
-            valores = _clasificar(campos, dec)
-            if len(campos) == k and not all(v is not None for v in valores):
-                columnas = [_separar_unidad(c) for c in campos]
-                if any(not c.nombre for c in columnas):
-                    columnas = None
-                else:
-                    linea_nombres = idx
-            break
+    columnas, crudos, linea_nombres, linea_unidades = _nombres_de_columna(lineas, inicio, k, sep, dec, res.avisos)
     if columnas is None:
         columnas = [Columna(f"Columna {i + 1}") for i in range(k)]
+
+    # Columnas X (pares X Y X Y: una X por medida). Las omitidas quedan en
+    # res.datos pero no generan espectro; siempre con aviso.
+    columnas_x, omitidas = _columnas_x(res.datos, columnas, crudos, res.avisos)
+    res.x_de = {j: max(x for x in columnas_x if x < j)
+                for j in range(1, k) if j not in columnas_x and j not in omitidas}
+
+    # Fila encima de los nombres con tiempos o nombres de muestra
+    # ("Time (s) | 0 | 60 | 120" o "Muestra_1,,Muestra_2,"): se añade al nombre de cada Y.
+    linea_superior = None
+    if linea_nombres is not None and sep is not None:
+        for idx in range(linea_nombres - 1, -1, -1):
+            if not lineas[idx].strip():
+                break   # una línea en blanco separa la cabecera de los nombres
+            etiquetas = _fila_superior(_campos(lineas[idx], sep), lineas[idx], k, columnas_x, res.x_de, dec)
+            if etiquetas:
+                for j, extra in etiquetas.items():
+                    columnas[j] = Columna(f"{columnas[j].nombre} · {extra}", columnas[j].unidad)
+                linea_superior = idx
+                res.avisos.append(
+                    f"La línea {idx + 1} («{lineas[idx].strip()}») se ha leído como tiempos o muestras de cada "
+                    "medida y se ha añadido a sus nombres. Si era un dato de cabecera, revísalo.")
+            break
     res.columnas = columnas
 
-    lineas_meta = [l for i, l in enumerate(res.cabecera) if i != linea_nombres]
+    excluidas = (linea_nombres, linea_superior, linea_unidades)
+    lineas_meta = [l for i, l in enumerate(res.cabecera) if i not in excluidas]
     res.metadatos = _metadatos(lineas_meta, sep)
 
     # Líneas que parecen datos pero quedan fuera del bloque elegido.
     fuera = []
     for i, linea in enumerate(lineas):
-        if inicio <= i <= fin or i == linea_nombres:
+        if inicio <= i <= fin or i in excluidas:
             continue
-        campos = _campos(linea, sep)
-        if campos and _a_numero(campos[0], dec) is not None:
+        if _parece_datos(_campos(linea, sep), dec):
             fuera.append(i + 1)
     if fuera:
         res.avisos.append(
-            f"Hay {len(fuera)} líneas que empiezan por un número fuera del bloque de datos "
+            f"Hay {len(fuera)} líneas con números fuera del bloque de datos "
             f"({_texto_lineas(res.linea_inicio, res.linea_fin)}) y NO se han leído: líneas {_rangos(fuera)}. "
             "Puede ser un bloque de datos adicional, una línea truncada o parámetros de la cabecera."
         )
@@ -407,17 +607,19 @@ def leer_archivo(ruta):
 def espectros_desde_lectura(res):
     """
     Convierte una lectura en espectros para la interfaz: uno por cada
-    columna Y. La primera columna es siempre X.
+    columna Y, cada uno con su columna X (la primera, o la de su par en
+    archivos X Y X Y).
     """
     if not res.ok:
         return []
     espectros = []
-    x_col = res.columnas[0]
-    n_y = len(res.columnas) - 1
-    for j in range(1, len(res.columnas)):
+    x_de = res.x_de or {j: 0 for j in range(1, len(res.columnas))}
+    n_y = len(x_de)
+    for j, xi in sorted(x_de.items()):
+        x_col = res.columnas[xi]
         y_col = res.columnas[j]
         etiqueta = res.nombre_archivo if n_y == 1 else f"{res.nombre_archivo} · {y_col.nombre}"
-        df = pd.DataFrame({'x': res.datos[0].to_numpy(copy=True), 'y': res.datos[j].to_numpy(copy=True)})
+        df = pd.DataFrame({'x': res.datos[xi].to_numpy(copy=True), 'y': res.datos[j].to_numpy(copy=True)})
         espectros.append({
             'filename': etiqueta,
             'ruta': res.ruta,
