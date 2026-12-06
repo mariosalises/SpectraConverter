@@ -44,7 +44,7 @@ _RE_NUMERO = re.compile(r'^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$')
 _RE_UNIDAD = re.compile(r'^(.*?)\s*[\(\[]\s*([^\)\]]*?)\s*[\)\]]\s*$')
 _RE_CLAVE_VALOR = re.compile(r'^\s*([^:=]+?)\s*[:=]\s*(.*?)\s*$')
 
-EXTENSIONES_ADMITIDAS = ('.txt', '.asc', '.csv', '.tsv')
+from .utils import EXTENSIONES_ADMITIDAS  # noqa: E402,F401  (se reexporta)
 
 
 @dataclass
@@ -278,6 +278,9 @@ def leer_archivo(ruta):
     # Elegimos la hipótesis cuyo mejor bloque tiene más líneas válidas.
     candidatos = []
     for sep, dec in _HIPOTESIS:
+        # Si el carácter no aparece en el archivo, esa hipótesis no puede ganar: se salta.
+        if (sep is not None and sep not in texto) or (dec == ',' and ',' not in texto):
+            continue
         bloques = _bloques(lineas, sep, dec)
         if bloques:
             mejor = max(bloques, key=lambda b: len(b['validas']))

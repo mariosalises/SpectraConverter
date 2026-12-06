@@ -16,7 +16,7 @@ class SpectraPlotter:
     def __init__(self, parent_frame):
         self.fig = Figure(figsize=(7, 5), dpi=100)
         self.ax = self.fig.add_subplot(111)
-        self.ax.grid(True, linestyle='--', alpha=0.6)
+        estilo_grafica(self.ax, self.fig)
         
         self.canvas = FigureCanvasTkAgg(self.fig, master=parent_frame)
         
@@ -24,6 +24,12 @@ class SpectraPlotter:
         self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         self.toolbar = NavigationToolbar2Tk(self.canvas, parent_frame)
+        self.toolbar.configure(background='white')
+        for hijo in self.toolbar.winfo_children():
+            try:
+                hijo.configure(background='white')
+            except tk.TclError:
+                pass
         self.toolbar.update()
         
         self.plotted_lines = {}
@@ -42,13 +48,13 @@ class SpectraPlotter:
         for spectrum in spectra_data:
             filename = spectrum['filename']
             df_to_plot = spectrum['processed_dataframe'] if use_processed and spectrum['processed_dataframe'] is not None else spectrum['dataframe']
-            line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=filename)
+            line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=filename, linewidth=1.4)
             self.plotted_lines[filename] = line
         
         self.ax.set_xlabel(x_label)
         self.ax.set_ylabel(y_label)
-        self.ax.legend()
-        self.ax.grid(True, linestyle='--', alpha=0.6)
+        estilo_grafica(self.ax, self.fig)
+        self._leyenda()
         
         # Llamamos a tight_layout() justo ANTES de dibujar
         try:
@@ -72,5 +78,23 @@ class SpectraPlotter:
         todos los cambios de visibilidad.
         """
         # La forma más segura de actualizar la leyenda es recrearla
-        self.ax.legend()
+        self._leyenda()
+        self.canvas.draw()
+
+    def _leyenda(self):
+        visibles = [l for l in self.plotted_lines.values() if l.get_visible()]
+        if not visibles:
+            leyenda = self.ax.get_legend()
+            if leyenda:
+                leyenda.remove()
+            return
+        # Con muchos espectros la leyenda tapa la gráfica: se limita y se hace discreta.
+        self.ax.legend(handles=visibles[:15], fontsize=8, frameon=False,
+                       title=f"{len(visibles) - 15} más sin mostrar" if len(visibles) > 15 else None,
+                       title_fontsize=8)
+
+    def limpiar(self):
+        self.ax.clear()
+        self.plotted_lines.clear()
+        estilo_grafica(self.ax, self.fig)
         self.canvas.draw()

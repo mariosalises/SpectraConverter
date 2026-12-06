@@ -15,3 +15,25 @@ def resource_path(relative_path):
         base_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
     return os.path.join(base_path, relative_path)
+
+
+# Extensiones de archivos de medidas que se leen. Está aquí (y no en
+# data_parser) para que la ventana inicial no tenga que importar pandas.
+EXTENSIONES_ADMITIDAS = ('.txt', '.asc', '.csv', '.tsv')
+
+
+_cache_imagenes = {}
+
+
+def imagen_reducida(relative_path, lado_max):
+    """Abre una imagen de assets reducida a lado_max px (decodifica el PNG una sola vez)."""
+    from PIL import Image
+    if relative_path not in _cache_imagenes:
+        img = Image.open(resource_path(relative_path))
+        img.draft('RGBA', (512, 512))
+        img = img.convert('RGBA')
+        img.thumbnail((512, 512))
+        _cache_imagenes[relative_path] = img
+    img = _cache_imagenes[relative_path].copy()
+    img.thumbnail((lado_max, lado_max))
+    return img

@@ -61,19 +61,23 @@ def aplicar(root):
                  bordercolor=c['borde'], lightcolor=c['fondo'], darkcolor=c['fondo'],
                  troughcolor=c['fondo'], focuscolor=c['acento'], selectbackground=c['acento'],
                  selectforeground='white')
-    st.configure('TFrame', background=c['fondo'])
+    # Por defecto los controles van sobre tarjetas blancas; 'Fondo.*' es el gris de la ventana.
+    st.configure('TFrame', background=c['superficie'])
+    st.configure('Fondo.TFrame', background=c['fondo'])
     st.configure('Tarjeta.TFrame', background=c['superficie'], relief='solid', borderwidth=1,
                  bordercolor=c['borde'])
     st.configure('White.TFrame', background=c['superficie'])
 
-    st.configure('TLabel', background=c['fondo'], foreground=c['texto'])
-    st.configure('Tarjeta.TLabel', background=c['superficie'])
+    st.configure('TLabel', background=c['superficie'], foreground=c['texto'])
+    st.configure('Fondo.TLabel', background=c['fondo'])
     st.configure('Suave.TLabel', foreground=c['texto_suave'], font=f['pequena'])
-    st.configure('TarjetaSuave.TLabel', background=c['superficie'], foreground=c['texto_suave'],
+    st.configure('FondoSuave.TLabel', background=c['fondo'], foreground=c['texto_suave'],
                  font=f['pequena'])
     st.configure('Seccion.TLabel', font=f['seccion'])
-    st.configure('TarjetaSeccion.TLabel', background=c['superficie'], font=f['seccion'])
-    st.configure('Titulo.TLabel', font=f['titulo'])
+    st.configure('Paso.TLabel', foreground=c['acento'], font=f['negrita'])
+    st.configure('Titulo.TLabel', background=c['fondo'], font=f['titulo'])
+    st.configure('Subtitulo.TLabel', background=c['fondo'], foreground=c['texto_suave'],
+                 font=f['subtitulo'])
     st.configure('Status.TLabel', background=c['superficie'], foreground=c['texto_suave'],
                  font=f['pequena'], padding=(12, 6))
 
@@ -94,8 +98,8 @@ def aplicar(root):
     st.map('Elegido.TButton', background=[('active', c['acento_claro'])])
 
     # Casillas y opciones
-    for nombre, fondo in (('TCheckbutton', c['fondo']), ('White.TCheckbutton', c['superficie']),
-                          ('TRadiobutton', c['fondo'])):
+    for nombre, fondo in (('TCheckbutton', c['superficie']), ('White.TCheckbutton', c['superficie']),
+                          ('TRadiobutton', c['superficie'])):
         st.configure(nombre, background=fondo, indicatorbackground=c['superficie'],
                      indicatorforeground=c['acento'], indicatormargin=(0, 0, 6, 0))
         st.map(nombre, background=[('active', fondo)],
@@ -104,6 +108,7 @@ def aplicar(root):
 
     st.configure('TLabelframe', background=c['superficie'], bordercolor=c['borde'], relief='solid',
                  borderwidth=1, padding=10)
+    st.configure('TSeparator', background=c['borde'])
     st.configure('TLabelframe.Label', background=c['superficie'], foreground=c['texto'],
                  font=f['seccion'])
 
