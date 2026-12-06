@@ -18,8 +18,10 @@ dist/
 # PyUpdater
 .pyupdater/work/
 .pyupdater/spec/
-.pyupdater/config.pyu  # opcional, si no quieres subir tu config local
-.pyupdater/private.key # nunca subir la clave privada
+# opcional, si no quieres subir tu config local
+.pyupdater/config.pyu
+# nunca subir la clave privada
+.pyupdater/private.key
 .pyupdater/logs/
 
 # OS / IDE
@@ -27,3 +29,6 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Claves privadas de firma de tufup: NUNCA subir al repositorio
+keystore/
