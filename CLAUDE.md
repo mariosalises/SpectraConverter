@@ -83,7 +83,7 @@ archivos de medida.
 - `src/ui.py`: interfaz principal (Tkinter + tkinterdnd2).
 - `src/data_parser.py`: lectura de archivos. Ahora solo lee dos columnas
   separadas por espacios en blanco; no admite CSV con comas ni punto y coma,
-  ni varias columnas Y.
+  ni varias columnas Y. Además, `src/ui.py` solo acepta `.txt` y `.asc`.
 - `src/data_processor.py`: suavizado (media móvil, Savitzky-Golay) y línea
   base (mínimo, airPLS en `src/pybaselines_local.py`).
 - `src/data_plotter.py`: gráficas (matplotlib).
@@ -108,12 +108,19 @@ archivos de medida.
 - La app se distribuye como `.exe` para Windows (PyInstaller). El usuario
   también trabaja en macOS: el código debe funcionar en ambos y no usar
   rutas fijas.
-- Dependencias en `requirements.txt` (falta `tufup`, que `main.py` importa).
+- Dependencias en `requirements.txt`. Requiere **Python 3.11 o superior**
+  (matplotlib 3.11, necesario para Tk 9) en Windows y en macOS.
+- En macOS el Python de Apple (3.9 + Tk 8.5) no sirve. El entorno del
+  proyecto está en `venv/` (Python 3.12 instalado con `uv`). Ejecuta las
+  cosas con `venv/bin/python` (por ejemplo `venv/bin/python -m pytest`);
+  en este Mac no existe el comando `python`.
 
 ## Pendiente conocido
 
-- Rotar las claves de tufup (las anteriores se publicaron y están
-  comprometidas). Lo hace el usuario en local.
+- Claves de tufup: ya rotadas en local (diciembre de 2026, commit
+  "Rotar claves de tufup y regenerar metadatos"); el nuevo `root.json`
+  caduca el 06-12-2027. Copia de seguridad fuera del repo, en
+  `~/spectraconverter-keystore-backup`. Firmar releases lo hace el usuario.
 - Las releases de GitHub no incluyen los metadatos de tufup, así que el
   actualizador probablemente nunca ha funcionado. El `root.json` de `main`
   caducó el 01-10-2026.

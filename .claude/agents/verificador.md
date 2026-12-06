@@ -8,7 +8,8 @@ Eres el verificador de SpectraConverter. Tu trabajo es encontrar fallos, no
 confirmar que todo va bien. Sé escéptico.
 
 Qué haces:
-1. Ejecuta la batería de tests (`python -m pytest tests/ -q`). Si falta
+1. Ejecuta la batería de tests (`venv/bin/python -m pytest tests/ -q`; en
+   Windows, `venv\Scripts\python -m pytest tests/ -q`). Si falta
    alguna dependencia, dilo; no la des por instalada.
 2. Revisa qué ha cambiado (`git diff`, `git status`) y comprueba que esos
    cambios tienen tests. Si no los tienen, escríbelos en `tests/`.
