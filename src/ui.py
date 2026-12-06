@@ -183,7 +183,7 @@ class MainAppWindow:
         if w < 20 or h < 20:
             return
         activa = self._drop_activa
-        color = COLORES['acento'] if activa else '#B9BDD0'
+        color = COLORES['acento'] if activa else COLORES['borde_zona']
         fondo = COLORES['acento_claro'] if activa else COLORES['superficie']
         r, m = 22, 3
         x0, y0, x1, y1 = m, m, w - m, h - m
@@ -307,7 +307,7 @@ class MainAppWindow:
         self.data_table.heading("y", text="Y")
         self.data_table.column("x", width=200, anchor="e")
         self.data_table.column("y", width=200, anchor="e")
-        self.data_table.tag_configure('par', background='#F8F9FC')
+        self.data_table.tag_configure('par', background=COLORES['fila_par'])
 
         y_scroll = ttk.Scrollbar(table_grid_frame, orient="vertical", command=self.data_table.yview)
         x_scroll = ttk.Scrollbar(table_grid_frame, orient="horizontal", command=self.data_table.xview)

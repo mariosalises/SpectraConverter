@@ -11,15 +11,20 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
+# Lavanda y violetas: colores corporativos del grupo (los de la versión anterior).
 COLORES = {
-    'fondo': '#F3F4F8',
+    'fondo': '#E6E6FA',          # lavanda corporativo
     'superficie': '#FFFFFF',
-    'borde': '#DCDFE8',
-    'texto': '#1E2230',
-    'texto_suave': '#6B7182',
-    'acento': '#4F46E5',
-    'acento_oscuro': '#4338CA',
-    'acento_claro': '#EEF0FF',
+    'borde': '#D3CCEE',
+    'texto': '#1E1B2E',
+    'texto_suave': '#6A6585',
+    'acento': '#8A2BE2',         # violeta corporativo
+    'acento_oscuro': '#4B0082',  # índigo corporativo
+    'acento_claro': '#F0E8FF',
+    'hover': '#F7F3FF',
+    'rejilla': '#ECE7F8',
+    'fila_par': '#FAF8FF',
+    'borde_zona': '#B9AEE0',
     'aviso': '#B45309',
     'error': '#B91C1C',
 }
@@ -85,13 +90,13 @@ def aplicar(root):
     st.configure('TButton', background=c['superficie'], foreground=c['texto'], padding=(12, 7),
                  relief='flat', borderwidth=1, bordercolor=c['borde'], focusthickness=0)
     st.map('TButton',
-           background=[('pressed', c['acento_claro']), ('active', '#F7F7FB')],
+           background=[('pressed', c['acento_claro']), ('active', c['hover'])],
            bordercolor=[('active', c['acento']), ('focus', c['acento'])])
     st.configure('Acento.TButton', background=c['acento'], foreground='white',
                  bordercolor=c['acento'], font=f['negrita'])
     st.map('Acento.TButton',
            background=[('pressed', c['acento_oscuro']), ('active', c['acento_oscuro'])],
-           foreground=[('disabled', '#C7C9D9')])
+           foreground=[('disabled', '#CFC6EA')])
     st.configure('Big.TButton', padding=(10, 10), font=f['negrita'])
     st.configure('Elegido.TButton', padding=(10, 10), font=f['negrita'], background=c['acento_claro'],
                  foreground=c['acento_oscuro'], bordercolor=c['acento'])
@@ -157,5 +162,5 @@ def estilo_grafica(ax, fig):
     ax.tick_params(colors=c['texto_suave'], labelsize=9)
     ax.xaxis.label.set_color(c['texto'])
     ax.yaxis.label.set_color(c['texto'])
-    ax.grid(True, color='#E9EBF1', linewidth=0.8)
+    ax.grid(True, color=c['rejilla'], linewidth=0.8)
     ax.set_axisbelow(True)
