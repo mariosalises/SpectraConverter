@@ -1,6 +1,7 @@
 {
     "app_name": "SpectraConverter",
     "app_version_attr": null,
+    "binary_diff": null,
     "encrypted_keys": [],
     "expiration_days": {
         "root": 365,
