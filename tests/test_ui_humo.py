@@ -103,3 +103,39 @@ def test_no_exporta_encima_de_una_medida(app, tmp_path, monkeypatch):
     assert app._on_export() is False
     assert medida.read_bytes() == contenido
     assert any(m[0] == 'showerror' for m in app.mensajes)
+
+
+def test_barra_de_la_grafica_y_menus(app, tmp_path):
+    """Barra propia de la gráfica (zoom, mover, rueda, ajustar, leyenda) y menús."""
+    app.process_folder(str(copiar(tmp_path, 'td_fila_de_tiempos.txt')))
+    app.root.update()
+    p = app.plotter
+    p._modo('zoom')
+    assert p._modo_actual() == 'zoom'
+    p._modo('mover')     # excluyentes
+    assert p._modo_actual() == 'mover'
+    assert p._botones['zoom'].cget('style') == 'Herramienta.TButton'
+    p._modo('mover')
+    assert p._modo_actual() is None
+
+    inicial = p.ax.get_xlim()
+
+    class Evento:
+        inaxes, button = p.ax, 'up'
+        xdata, ydata = sum(inicial) / 2, sum(p.ax.get_ylim()) / 2
+    p._al_girar_rueda(Evento)
+    assert p.ax.get_xlim()[1] - p.ax.get_xlim()[0] < inicial[1] - inicial[0]
+    p.ajustar_vista()
+    assert p.ax.get_xlim() == pytest.approx(inicial)
+
+    p.alternar_leyenda()
+    assert p.ax.get_legend() is None
+    p.alternar_leyenda()
+    assert p.ax.get_legend() is not None
+
+    menu, etiqueta = app._menus_procesado[0]
+    assert menu.entrycget(etiqueta, 'state') == 'normal'
+    app._ir_a_pestana(1)
+    assert app.view_notebook.index('current') == 1
+    app.show_load_view()
+    assert menu.entrycget(etiqueta, 'state') == 'disabled'

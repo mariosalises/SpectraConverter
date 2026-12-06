@@ -1,10 +1,23 @@
 # spectraconverter_v4/src/data_plotter.py
+"""
+Gráfica de espectros con una barra de herramientas propia.
 
+La barra de matplotlib (NavigationToolbar2Tk) no encaja con el resto de la
+interfaz: aquí se crea sin mostrarla y se usan sus funciones (zoom, mover,
+guardar) desde botones ttk con el tema de la aplicación.
+"""
+
+import os
 import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 
 from .tema import estilo_grafica
+
+_ZOOM_RUEDA = 1.2   # factor por cada paso de la rueda
+
 
 def _etiqueta_comun(columnas, por_defecto):
     """Etiqueta de eje: la de las columnas si todas coinciden; si no, genérica."""
@@ -12,32 +25,157 @@ def _etiqueta_comun(columnas, por_defecto):
     return etiquetas.pop() if len(etiquetas) == 1 else por_defecto
 
 
+def _formato(v):
+    return f"{v:.6g}"
+
+
 class SpectraPlotter:
     def __init__(self, parent_frame):
         self.fig = Figure(figsize=(7, 5), dpi=100)
         self.ax = self.fig.add_subplot(111)
         estilo_grafica(self.ax, self.fig)
-        
+        self.plotted_lines = {}
+        self.mostrar_leyenda = True
+
+        barra = ttk.Frame(parent_frame)
+        barra.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
         self.canvas = FigureCanvasTkAgg(self.fig, master=parent_frame)
-        
-        # Empaquetamos el widget del lienzo para que llene el frame contenedor
+        self.canvas.get_tk_widget().configure(highlightthickness=0, bd=0)
         self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self.toolbar = NavigationToolbar2Tk(self.canvas, parent_frame)
-        self.toolbar.configure(background='white')
-        for hijo in self.toolbar.winfo_children():
-            try:
-                hijo.configure(background='white')
-            except tk.TclError:
-                pass
-        self.toolbar.update()
-        
-        self.plotted_lines = {}
+        # Barra de matplotlib sin mostrar: solo se usan sus acciones.
+        self._nav = NavigationToolbar2Tk(self.canvas, parent_frame, pack_toolbar=False)
+        self._nav.set_message = lambda _texto: None
+
+        self._botones = {}
+        for clave, texto, accion, ayuda in (
+            ('ajustar', "Ajustar", self.ajustar_vista, "Encuadra todos los espectros visibles"),
+            ('zoom', "Zoom", lambda: self._modo('zoom'), "Arrastra para ampliar un rectángulo"),
+            ('mover', "Mover", lambda: self._modo('mover'), "Arrastra para desplazar la gráfica"),
+            ('leyenda', "Leyenda", self.alternar_leyenda, "Muestra u oculta la leyenda"),
+        ):
+            boton = ttk.Button(barra, text=texto, style='Herramienta.TButton', command=accion,
+                               takefocus=False)
+            boton.pack(side=tk.LEFT, padx=(0, 4))
+            self._botones[clave] = boton
+        ttk.Button(barra, text="Guardar imagen…", style='Herramienta.TButton', takefocus=False,
+                   command=self.guardar_imagen).pack(side=tk.LEFT, padx=(8, 0))
+        self._marcar('leyenda', True)
+
+        self.coordenadas = tk.StringVar(value="")
+        ttk.Label(barra, textvariable=self.coordenadas, style='Suave.TLabel', width=30,
+                  anchor='e').pack(side=tk.RIGHT)
+        self.ayuda = ttk.Label(barra, text="Rueda: zoom  ·  doble clic: ajustar", style='Suave.TLabel')
+        self.ayuda.pack(side=tk.RIGHT, padx=(0, 12))
+
+        self.canvas.mpl_connect('motion_notify_event', self._al_mover_raton)
+        self.canvas.mpl_connect('axes_leave_event', self._al_salir_de_ejes)
+        self.canvas.mpl_connect('scroll_event', self._al_girar_rueda)
+        self.canvas.mpl_connect('button_press_event', self._al_pulsar)
+        # Tk 9 en macOS: el trackpad envía <TouchpadScroll>, no la rueda que escucha matplotlib.
+        self._ultimo_punto = None
+        try:
+            self.canvas.get_tk_widget().bind('<TouchpadScroll>', self._al_deslizar_trackpad)
+        except tk.TclError:
+            pass   # Tk 8.6: no existe ese evento; el trackpad llega como rueda
+
+    # ------------------------------------------------------------ Herramientas
+
+    def _marcar(self, clave, activo):
+        self._botones[clave].configure(style='HerramientaActiva.TButton' if activo else 'Herramienta.TButton')
+
+    def _modo_actual(self):
+        modo = str(self._nav.mode)
+        if 'zoom' in modo and 'pan' not in modo:
+            return 'zoom'
+        if 'pan' in modo:
+            return 'mover'
+        return None
+
+    def _modo(self, modo):
+        """Activa o desactiva zoom/mover (son excluyentes)."""
+        if modo == 'zoom':
+            self._nav.zoom()
+        else:
+            self._nav.pan()
+        actual = self._modo_actual()
+        self._marcar('zoom', actual == 'zoom')
+        self._marcar('mover', actual == 'mover')
+
+    def ajustar_vista(self):
+        """Encuadra los espectros visibles (no los ocultos)."""
+        self.ax.relim(visible_only=True)
+        self.ax.autoscale(enable=True)
+        self.ax.autoscale_view()
+        self.canvas.draw_idle()
+
+    def alternar_leyenda(self):
+        self.mostrar_leyenda = not self.mostrar_leyenda
+        self._marcar('leyenda', self.mostrar_leyenda)
+        self._leyenda()
+        self.canvas.draw_idle()
+
+    def _al_salir_de_ejes(self, _evento):
+        self.coordenadas.set("")
+        self._ultimo_punto = None
+
+    def guardar_imagen(self):
+        ruta = filedialog.asksaveasfilename(
+            title="Guardar imagen de la gráfica", defaultextension=".png",
+            filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"), ("SVG", "*.svg"), ("TIFF", "*.tiff")])
+        if not ruta:
+            return
+        # El diálogo ya pide confirmación si el archivo existe.
+        if os.path.splitext(ruta)[1].lower() not in ('.png', '.pdf', '.svg', '.tif', '.tiff'):
+            messagebox.showerror("Guardar imagen", "Usa una de estas extensiones: .png, .pdf, .svg o .tiff.")
+            return
+        try:
+            self.fig.savefig(ruta, dpi=300, bbox_inches='tight')
+        except Exception as e:
+            messagebox.showerror("Guardar imagen", f"No se pudo guardar la imagen:\n{e}")
+
+    def _zoom_en(self, cx, cy, factor):
+        x0, x1 = self.ax.get_xlim()
+        y0, y1 = self.ax.get_ylim()
+        self.ax.set_xlim(cx - (cx - x0) * factor, cx + (x1 - cx) * factor)
+        self.ax.set_ylim(cy - (cy - y0) * factor, cy + (y1 - cy) * factor)
+        self.canvas.draw_idle()
+
+    def _al_deslizar_trackpad(self, evento):
+        if self._ultimo_punto is None:
+            return
+        try:
+            _dx, dy = (float(v) for v in self.canvas.get_tk_widget().tk.splitlist(
+                self.canvas.get_tk_widget().tk.call('tk::PreciseScrollDeltas', evento.delta)))
+        except (tk.TclError, ValueError):
+            return
+        if dy:
+            factor = min(max(1.01 ** dy, 0.8), 1.25)
+            self._zoom_en(*self._ultimo_punto, factor)
+
+    def _al_mover_raton(self, evento):
+        dentro = evento.inaxes is self.ax and evento.xdata is not None
+        self._ultimo_punto = (evento.xdata, evento.ydata) if dentro else None
+        if dentro:
+            self.coordenadas.set(f"x = {_formato(evento.xdata)}    y = {_formato(evento.ydata)}")
+        else:
+            self.coordenadas.set("")
+
+    def _al_girar_rueda(self, evento):
+        """Zoom centrado en el ratón."""
+        if evento.inaxes is not self.ax or evento.xdata is None:
+            return
+        factor = 1 / _ZOOM_RUEDA if evento.button == 'up' else _ZOOM_RUEDA
+        self._zoom_en(evento.xdata, evento.ydata, factor)
+
+    def _al_pulsar(self, evento):
+        if evento.dblclick and evento.inaxes is self.ax and self._modo_actual() is None:
+            self.ajustar_vista()
+
+    # ------------------------------------------------------------ Dibujo
 
     def plot_spectra(self, spectra_data, use_processed=False):
-        """
-        Dibuja los espectros. Esta es la función que se encarga del renderizado final.
-        """
+        """Dibuja los espectros (crudos o procesados)."""
         self.ax.clear()
         self.plotted_lines.clear()
 
@@ -47,44 +185,38 @@ class SpectraPlotter:
 
         for spectrum in spectra_data:
             filename = spectrum['filename']
-            df_to_plot = spectrum['processed_dataframe'] if use_processed and spectrum['processed_dataframe'] is not None else spectrum['dataframe']
+            usa_procesado = use_processed and spectrum['processed_dataframe'] is not None
+            df_to_plot = spectrum['processed_dataframe'] if usa_procesado else spectrum['dataframe']
             line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=filename, linewidth=1.4)
             self.plotted_lines[filename] = line
-        
+
         self.ax.set_xlabel(x_label)
         self.ax.set_ylabel(y_label)
         estilo_grafica(self.ax, self.fig)
         self._leyenda()
-        
-        # Llamamos a tight_layout() justo ANTES de dibujar
+
         try:
             self.fig.tight_layout()
         except Exception as e:
             print(f"Advertencia de Matplotlib: No se pudo aplicar tight_layout. {e}")
 
         self.canvas.draw()
+        self._nav.update()   # la vista nueva pasa a ser la de partida del zoom
 
     def toggle_spectrum_visibility(self, filename, is_visible):
-        """
-        Cambia la visibilidad de una línea de forma eficiente, SIN redibujar el gráfico.
-        """
+        """Cambia la visibilidad de una línea sin redibujar."""
         if filename in self.plotted_lines:
-            line = self.plotted_lines[filename]
-            line.set_visible(is_visible)
+            self.plotted_lines[filename].set_visible(is_visible)
 
     def redraw_legend_and_canvas(self):
-        """
-        Redibuja la leyenda y el canvas. Se debe llamar UNA VEZ después de
-        todos los cambios de visibilidad.
-        """
-        # La forma más segura de actualizar la leyenda es recrearla
+        """Redibuja leyenda y lienzo tras varios cambios de visibilidad."""
         self._leyenda()
         self.canvas.draw()
 
     def _leyenda(self):
+        leyenda = self.ax.get_legend()
         visibles = [l for l in self.plotted_lines.values() if l.get_visible()]
-        if not visibles:
-            leyenda = self.ax.get_legend()
+        if not visibles or not self.mostrar_leyenda:
             if leyenda:
                 leyenda.remove()
             return

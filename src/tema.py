@@ -97,6 +97,12 @@ def aplicar(root):
     st.map('Acento.TButton',
            background=[('pressed', c['acento_oscuro']), ('active', c['acento_oscuro'])],
            foreground=[('disabled', '#CFC6EA')])
+    # Barra de la gráfica: botones planos y pequeños; el activo, en violeta claro.
+    st.configure('Herramienta.TButton', padding=(10, 4), font=f['pequena'], background=c['superficie'],
+                 bordercolor=c['borde'])
+    st.configure('HerramientaActiva.TButton', padding=(10, 4), font=f['pequena'],
+                 background=c['acento_claro'], foreground=c['acento_oscuro'], bordercolor=c['acento'])
+    st.map('HerramientaActiva.TButton', background=[('active', c['acento_claro'])])
     st.configure('Big.TButton', padding=(10, 10), font=f['negrita'])
     st.configure('Elegido.TButton', padding=(10, 10), font=f['negrita'], background=c['acento_claro'],
                  foreground=c['acento_oscuro'], bordercolor=c['acento'])

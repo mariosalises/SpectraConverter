@@ -118,6 +118,7 @@ class MainAppWindow:
         self.root.after(10, self.center_window)
         self.processing_frame.pack_forget()
         self.load_frame.pack(expand=True, fill="both")
+        self._activar_menus_procesado(False)
 
     def show_processing_view(self):
         self._asegurar_vista_procesado()
@@ -126,6 +127,7 @@ class MainAppWindow:
         self.root.after(10, self.center_window)
         self.load_frame.pack_forget()
         self.processing_frame.pack(expand=True, fill="both")
+        self._activar_menus_procesado(True)
         self.current_plot_uses_processed = False
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
         self._populate_spectra_list()
@@ -942,19 +944,102 @@ class MainAppWindow:
         messagebox.showerror("Error Inesperado", "Ha ocurrido un error inesperado...\n\n" + str(err))
 
     def _create_menu(self):
+        """
+        Menús nativos. En macOS: menú de la aplicación con 'Acerca de', menú
+        Ventana y Ayuda del sistema, atajos con ⌘ y ⌘Q que pregunta si hay
+        cambios sin exportar. En Windows: los mismos menús con Ctrl.
+        """
+        mac = sys.platform == 'darwin'
+        tecla, mod = ("Cmd", "Command") if mac else ("Ctrl", "Control")
         self.menu_bar = tk.Menu(self.root)
         self.root.config(menu=self.menu_bar)
 
-        file_menu = tk.Menu(self.menu_bar, tearoff=0)
-        self.menu_bar.add_cascade(label="Archivo", menu=file_menu)
-        file_menu.add_command(label="Cargar Nueva Carpeta", command=self._return_to_load_view)
-        file_menu.add_command(label="Ver avisos de lectura", command=self._mostrar_informe_lectura)
-        file_menu.add_separator()
-        file_menu.add_command(label="Salir", command=self.root.quit)
+        if mac:
+            app_menu = tk.Menu(self.menu_bar, name='apple', tearoff=0)
+            self.menu_bar.add_cascade(menu=app_menu)
+            app_menu.add_command(label="Acerca de Spectra Converter", command=self._show_about_dialog)
+            app_menu.add_separator()
+            self.root.createcommand('tk::mac::Quit', self._on_closing)
+            self.root.createcommand('tk::mac::ShowHelp', self._mostrar_formatos)
 
-        help_menu = tk.Menu(self.menu_bar, tearoff=0)
-        self.menu_bar.add_cascade(label="Ayuda", menu=help_menu)
-        help_menu.add_command(label="Acerca de...", command=self._show_about_dialog)
+        archivo = tk.Menu(self.menu_bar, tearoff=0)
+        self.menu_bar.add_cascade(label="Archivo", menu=archivo)
+        archivo.add_command(label="Abrir carpeta…", accelerator=f"{tecla}+O", command=self._abrir_carpeta)
+        archivo.add_command(label="Exportar…", accelerator=f"{tecla}+E", command=self._on_export)
+        archivo.add_separator()
+        archivo.add_command(label="Ver avisos de lectura", command=self._mostrar_informe_lectura)
+        if not mac:
+            archivo.add_separator()
+            archivo.add_command(label="Salir", accelerator=f"{tecla}+Q", command=self._on_closing)
+
+        ver = tk.Menu(self.menu_bar, tearoff=0)
+        self.menu_bar.add_cascade(label="Ver", menu=ver)
+        ver.add_command(label="Gráfico", accelerator=f"{tecla}+1", command=lambda: self._ir_a_pestana(0))
+        ver.add_command(label="Tabla de datos", accelerator=f"{tecla}+2", command=lambda: self._ir_a_pestana(1))
+        ver.add_separator()
+        ver.add_command(label="Ajustar vista", accelerator=f"{tecla}+0",
+                        command=lambda: self.plotter and self.plotter.ajustar_vista())
+        ver.add_command(label="Mostrar u ocultar leyenda", accelerator=f"{tecla}+L",
+                        command=lambda: self.plotter and self.plotter.alternar_leyenda())
+
+        if mac:
+            # Tk rellena el menú Ventana (minimizar, zoom...) y añade la búsqueda en Ayuda.
+            self.menu_bar.add_cascade(label="Ventana", menu=tk.Menu(self.menu_bar, name='window', tearoff=0))
+        ayuda = tk.Menu(self.menu_bar, name='help', tearoff=0)
+        self.menu_bar.add_cascade(label="Ayuda", menu=ayuda)
+        ayuda.add_command(label="Archivos que se pueden leer", command=self._mostrar_formatos)
+        if not mac:
+            ayuda.add_separator()
+            ayuda.add_command(label="Acerca de Spectra Converter", command=self._show_about_dialog)
+
+        # Entradas que solo tienen sentido con espectros cargados.
+        self._menus_procesado = [(archivo, "Exportar…"), (archivo, "Ver avisos de lectura")] + [
+            (ver, e) for e in ("Gráfico", "Tabla de datos", "Ajustar vista", "Mostrar u ocultar leyenda")]
+
+        atajos = {'o': self._abrir_carpeta, 'e': self._on_export, '1': lambda: self._ir_a_pestana(0),
+                  '2': lambda: self._ir_a_pestana(1), '0': lambda: self.plotter and self.plotter.ajustar_vista(),
+                  'l': lambda: self.plotter and self.plotter.alternar_leyenda()}
+        if not mac:
+            atajos['q'] = self._on_closing
+        for letra, accion in atajos.items():
+            def manejador(_e, accion=accion, letra=letra):
+                if letra in 'oq' or self._vista_procesado_activa():
+                    accion()
+                return "break"
+            # "Key-" es obligatorio: <Command-1> sería ⌘ + botón 1 del ratón.
+            self.root.bind_all(f"<{mod}-Key-{letra}>", manejador)
+            if letra.isalpha():
+                self.root.bind_all(f"<{mod}-Key-{letra.upper()}>", manejador)
+        self._activar_menus_procesado(False)
+
+    def _vista_procesado_activa(self):
+        return bool(self.processing_frame.winfo_manager())
+
+    def _activar_menus_procesado(self, activos):
+        for menu, etiqueta in getattr(self, '_menus_procesado', []):
+            menu.entryconfigure(etiqueta, state="normal" if activos else "disabled")
+
+    def _abrir_carpeta(self):
+        if self._vista_procesado_activa():
+            self._return_to_load_view()
+        else:
+            self.on_drop_zone_click(None)
+
+    def _ir_a_pestana(self, indice):
+        if self._vista_procesado_activa():
+            self.view_notebook.select(indice)
+
+    def _mostrar_formatos(self):
+        messagebox.showinfo(
+            "Archivos que se pueden leer",
+            "Archivos de texto: " + ", ".join(EXTENSIONES_ADMITIDAS) + ".\n\n"
+            "• Separador: tabulador, punto y coma, coma o espacios.\n"
+            "• Decimal con punto o con coma.\n"
+            "• Cabecera con datos del equipo (se guardan como metadatos).\n"
+            "• Una columna X y una o varias Y (por ejemplo, un time-drive), "
+            "o pares X Y X Y con una X por medida.\n\n"
+            "Si algo del archivo no se puede leer con seguridad, el programa no lo adivina: "
+            "lo avisa en Archivo › Ver avisos de lectura. Los archivos originales nunca se modifican.")
 
     def _return_to_load_view(self):
         if self.processing_applied:

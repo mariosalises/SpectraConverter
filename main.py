@@ -133,6 +133,9 @@ class SplashScreen(tk.Toplevel):
 def main():
     """Función principal que lanza el splash y luego la app."""
 
+    from src.nombre_mac import poner_nombre
+    poner_nombre("Spectra Converter")   # en macOS, en vez de «Python» en la barra de menús
+
     root = TkinterDnD.Tk()
     if sys.platform == 'win32':
         # En macOS el escalado por defecto ya es el correcto (Retina incluido).
