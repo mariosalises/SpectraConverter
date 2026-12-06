@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinterdnd2 import DND_FILES
+import math
 import os
 import sys
 import traceback
@@ -186,11 +187,11 @@ class MainAppWindow:
         table_grid_frame = ttk.Frame(table_tab, style='TFrame')
         table_grid_frame.pack(fill="both", expand=True, padx=5, pady=(0, 5))
 
-        self.data_table = ttk.Treeview(table_grid_frame, columns=("wavelength", "intensity"), show="headings", selectmode="browse")
-        self.data_table.heading("wavelength", text="Longitud de onda (nm)")
-        self.data_table.heading("intensity", text="Intensidad / Absorbancia")
-        self.data_table.column("wavelength", width=170, anchor="e")
-        self.data_table.column("intensity", width=170, anchor="e")
+        self.data_table = ttk.Treeview(table_grid_frame, columns=("x", "y"), show="headings", selectmode="browse")
+        self.data_table.heading("x", text="X")
+        self.data_table.heading("y", text="Y")
+        self.data_table.column("x", width=170, anchor="e")
+        self.data_table.column("y", width=170, anchor="e")
 
         y_scroll = ttk.Scrollbar(table_grid_frame, orient="vertical", command=self.data_table.yview)
         x_scroll = ttk.Scrollbar(table_grid_frame, orient="horizontal", command=self.data_table.xview)
@@ -242,8 +243,12 @@ class MainAppWindow:
         
     def on_drop(self, event):
         self.on_leave_drop_zone(event) 
-        path = event.data.strip('{}')
-        if path: self.process_folder(path)
+        rutas = self.root.tk.splitlist(event.data)
+        if not rutas:
+            return
+        if len(rutas) > 1:
+            messagebox.showinfo("Varias carpetas", f"Se ha soltado más de un elemento; se carga solo el primero:\n{rutas[0]}")
+        self.process_folder(rutas[0])
 
     def on_drop_zone_click(self, event):
         path = filedialog.askdirectory(title="Selecciona la carpeta con los espectros")
@@ -255,27 +260,67 @@ class MainAppWindow:
         if not os.path.isdir(folder_path):
             self.status_var.set("Error: La ruta soltada no es una carpeta válida."); return
         
-        files_to_process = [f for f in os.listdir(folder_path) if f.lower().endswith(('.txt', '.asc'))]
+        extensiones = data_parser.EXTENSIONES_ADMITIDAS
+        files_to_process = sorted(
+            (f for f in os.listdir(folder_path)
+             if f.lower().endswith(extensiones) and os.path.isfile(os.path.join(folder_path, f))),
+            key=str.lower)
         if not files_to_process:
-            self.status_var.set(f"Aviso: No se encontraron archivos .txt o .asc."); return
+            self.status_var.set(f"Aviso: No se encontraron archivos {', '.join(extensiones)}."); return
 
-        self.loaded_spectra.clear()
+        espectros = []
+        self.informe_lectura = []
         for filename in files_to_process:
             full_path = os.path.join(folder_path, filename)
-            self.status_var.set(f"Parseando: {filename}...")
+            self.status_var.set(f"Leyendo: {filename}...")
             self.root.update_idletasks()
-            df = data_parser.parse_spectrum_file(full_path)
-            if df is not None:
-                self.loaded_spectra.append({'filename': filename, 'dataframe': df, 'processed_dataframe': None})
+            lectura = data_parser.leer_archivo(full_path)
+            self.informe_lectura.append(lectura)
+            espectros.extend(data_parser.espectros_desde_lectura(lectura))
 
-        if not self.loaded_spectra:
+        if not espectros:
             self.status_var.set("Proceso finalizado. No se pudieron cargar datos válidos.")
-            messagebox.showwarning("Sin datos", "No se pudo extraer ningún espectro válido.")
+            self._mostrar_informe_lectura(titulo="Sin datos")
             return
 
-        self.status_var.set(f"¡Éxito! Se cargaron {len(self.loaded_spectra)} espectros.")
+        self.loaded_spectra = data_parser.etiquetas_unicas(espectros)
+        n_err = sum(1 for l in self.informe_lectura if not l.ok)
+        n_av = sum(1 for l in self.informe_lectura if l.ok and l.avisos)
+        self.status_var.set(
+            f"Se cargaron {len(self.loaded_spectra)} espectros de {len(files_to_process)} archivos"
+            + (f" ({n_err} sin leer, {n_av} con avisos)." if n_err or n_av else "."))
         self.processing_applied = False
         self.show_processing_view()
+        if n_err or n_av:
+            self._mostrar_informe_lectura()
+
+    def _texto_informe_lectura(self):
+        lineas = []
+        for lectura in getattr(self, 'informe_lectura', []):
+            if not lectura.ok:
+                lineas.append(f"✗ {lectura.nombre_archivo}: NO LEÍDO. {lectura.error}")
+            elif lectura.avisos:
+                lineas.append(f"⚠ {lectura.nombre_archivo}:")
+                lineas.extend(f"    - {a}" for a in lectura.avisos)
+        return "\n".join(lineas)
+
+    def _mostrar_informe_lectura(self, titulo="Avisos de lectura"):
+        texto = self._texto_informe_lectura()
+        if not texto:
+            messagebox.showinfo(titulo, "Todos los archivos se han leído sin avisos.")
+            return
+        ventana = tk.Toplevel(self.root)
+        ventana.title(titulo)
+        ventana.geometry("760x420")
+        ventana.transient(self.root)
+        caja = tk.Text(ventana, wrap="word", font=("Arial", 11))
+        barra = ttk.Scrollbar(ventana, orient="vertical", command=caja.yview)
+        caja.configure(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        caja.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        caja.insert("1.0", texto)
+        caja.configure(state="disabled")
+        ttk.Button(ventana, text="Cerrar", command=ventana.destroy).place(relx=1.0, rely=1.0, x=-30, y=-12, anchor="se")
 
     def _populate_spectra_list(self):
         for widget in self.scrollable_frame.winfo_children():
@@ -381,11 +426,15 @@ class MainAppWindow:
         if spectrum is None:
             return
 
+        x_col, y_col = spectrum.get('x_col'), spectrum.get('y_col')
+        self.data_table.heading("x", text=x_col.etiqueta if x_col else "X")
+        self.data_table.heading("y", text=y_col.etiqueta if y_col else "Y")
+
         df_to_show = self._get_df_for_current_view(spectrum)
         max_rows = 6000
 
-        for idx, (_, row) in enumerate(df_to_show.head(max_rows).iterrows()):
-            item = self.data_table.insert('', 'end', values=(f"{row['wavelength']:.6f}", f"{row['intensity']:.6f}"))
+        for idx, (x, y) in enumerate(zip(df_to_show['x'].head(max_rows).tolist(), df_to_show['y'].head(max_rows).tolist())):
+            item = self.data_table.insert('', 'end', values=(f"{x:.10g}", f"{y:.10g}"))
             self.table_row_to_index[item] = idx
 
         if len(df_to_show) > max_rows:
@@ -427,22 +476,44 @@ class MainAppWindow:
         if row_index is None:
             return
 
+        texto_mostrado = self.data_table.set(row_id, column_id)
+        if new_value_text.strip() == texto_mostrado.strip():
+            return   # no se ha cambiado nada: no se toca el valor (la tabla muestra 10 cifras)
+
         try:
             numeric_value = float(new_value_text.replace(',', '.'))
         except ValueError:
             messagebox.showwarning("Valor inválido", "Solo se permiten valores numéricos en la tabla.")
             return
+        if not math.isfinite(numeric_value):
+            messagebox.showwarning("Valor inválido", "No se admiten valores NaN ni infinitos.")
+            return
 
-        column_name = 'wavelength' if column_id == '#1' else 'intensity'
-        target_df = self._get_df_for_current_view(spectrum)
+        if not self.current_plot_uses_processed and spectrum['processed_dataframe'] is not None:
+            messagebox.showwarning(
+                "Vista de datos crudos",
+                "Estás viendo los datos crudos, que no se editan, y este espectro tiene datos procesados. "
+                "Aplica o restablece el procesado antes de editar.")
+            return
+
+        column_name = 'x' if column_id == '#1' else 'y'
+        # Los datos crudos no se tocan nunca: las ediciones van a una copia
+        # (la de datos procesados) y quedan registradas para la exportación.
+        if spectrum['processed_dataframe'] is None:
+            spectrum['processed_dataframe'] = spectrum['dataframe'].copy()
+        target_df = spectrum['processed_dataframe']
         if row_index >= len(target_df):
             return
 
-        target_df.iloc[row_index, target_df.columns.get_loc(column_name)] = numeric_value
+        col_idx = target_df.columns.get_loc(column_name)
+        valor_anterior = target_df.iloc[row_index, col_idx]
+        target_df.iloc[row_index, col_idx] = numeric_value
+        etiqueta_col = (spectrum.get('x_col') if column_name == 'x' else spectrum.get('y_col'))
+        etiqueta_col = etiqueta_col.etiqueta if etiqueta_col else column_name.upper()
+        spectrum.setdefault('ediciones', []).append(
+            f"Punto {row_index + 1}, {etiqueta_col}: {valor_anterior!r} -> {numeric_value!r}")
 
-        if self.current_plot_uses_processed and spectrum['processed_dataframe'] is None:
-            spectrum['processed_dataframe'] = target_df
-
+        self.current_plot_uses_processed = True
         self.processing_applied = True
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=self.current_plot_uses_processed)
         self._update_full_plot_visibility()
@@ -592,20 +663,49 @@ class MainAppWindow:
             messagebox.showinfo("Sin Selección", "Ningún espectro está seleccionado para procesar.")
             return
 
-        self.status_var.set(f"Aplicando procesamiento a {len(selected_filenames)} espectros...")
-        self.root.update_idletasks()
-        
-        for spectrum in self.loaded_spectra:
-            if spectrum['filename'] in selected_filenames:
-                spectrum['processed_dataframe'] = data_processor.process_spectrum(spectrum['dataframe'], processing_steps)
-                self.root.update_idletasks()
+        from . import data_processor
 
-        self.plotter.plot_spectra(self.loaded_spectra, use_processed=True)
-        self.current_plot_uses_processed = True
-        self._update_full_plot_visibility()
-        self._refresh_data_table()
-        self.status_var.set("Procesamiento aplicado con éxito.")
-        self.processing_applied = True
+        objetivo = [s for s in self.loaded_spectra if s['filename'] in selected_filenames]
+        con_ediciones = [s['filename'] for s in objetivo if s.get('ediciones')]
+        if con_ediciones and not messagebox.askyesno(
+                "Ediciones manuales",
+                "Estos espectros tienen valores editados a mano que se perderán al volver a procesar "
+                "(el procesado parte siempre de los datos crudos):\n\n" + "\n".join(con_ediciones)
+                + "\n\n¿Continuar?", icon='warning'):
+            return
+
+        self.status_var.set(f"Aplicando procesamiento a {len(objetivo)} espectros...")
+        self.root.update_idletasks()
+
+        # Se calcula todo antes de tocar nada: si un espectro falla, los demás
+        # se procesan y el que falla se queda como estaba, avisando.
+        resultados, fallos = {}, []
+        for spectrum in objetivo:
+            try:
+                resultados[spectrum['filename']] = data_processor.process_spectrum(spectrum['dataframe'], processing_steps)
+            except Exception as e:
+                fallos.append(f"{spectrum['filename']}: {e}")
+        descripcion = data_processor.describir_procesado(processing_steps)
+        for spectrum in objetivo:
+            if spectrum['filename'] in resultados:
+                spectrum['processed_dataframe'] = resultados[spectrum['filename']]
+                spectrum['procesado'] = descripcion
+                spectrum['ediciones'] = []
+
+        if resultados:
+            self.plotter.plot_spectra(self.loaded_spectra, use_processed=True)
+            self.current_plot_uses_processed = True
+            self._update_full_plot_visibility()
+            self._refresh_data_table()
+            self.processing_applied = True
+        if fallos:
+            self.status_var.set(f"Procesados {len(resultados)} de {len(objetivo)} espectros; {len(fallos)} sin procesar.")
+            messagebox.showwarning(
+                "Procesado incompleto",
+                "Estos espectros NO se han procesado y se quedan como estaban:\n\n" + "\n".join(fallos[:15])
+                + (f"\n... y {len(fallos) - 15} más" if len(fallos) > 15 else ""))
+        else:
+            self.status_var.set("Procesamiento aplicado con éxito.")
 
     def _on_export(self):
         if not self.loaded_spectra:
@@ -627,37 +727,96 @@ class MainAppWindow:
             filetypes=[("Archivos Excel", "*.xlsx"), ("Todos los archivos", "*.*")],
             initialfile="Resultados_Espectros"
         )
-        
+
         if not file_path:
             self.status_var.set("Exportación cancelada.")
             return False
 
-        base_path, _ = os.path.splitext(file_path)
-        excel_path = base_path + ".xlsx"
-        scidavis_tsv_path = base_path + "_SciDAVis.tsv"
+        decimal = self._preguntar_decimal_origin()
+        if decimal is None:
+            self.status_var.set("Exportación cancelada.")
+            return False
+
+        rutas = data_exporter.rutas_de_salida(file_path)
+        rutas_entrada = sorted({s['ruta'] for s in self.loaded_spectra if s.get('ruta')})
+        existentes, coinciden = data_exporter.comprobar_salidas(list(rutas.values()), rutas_entrada)
+        if coinciden:
+            messagebox.showerror(
+                "Destino no permitido",
+                "Estos archivos de salida coinciden con archivos de medidas cargados y no se van a sobrescribir:\n\n"
+                + "\n".join(coinciden) + "\n\nElige otro nombre o carpeta.")
+            self.status_var.set("Exportación cancelada.")
+            return False
+        if existentes and not messagebox.askyesno(
+                "Archivos existentes",
+                "Ya existen estos archivos:\n\n" + "\n".join(os.path.basename(r) for r in existentes)
+                + "\n\n¿Quieres sobrescribirlos?", icon='warning'):
+            self.status_var.set("Exportación cancelada.")
+            return False
 
         try:
             self.status_var.set(f"Exportando {len(spectra_to_export)} espectros a Excel...")
             self.root.update_idletasks()
-            data_exporter.export_to_excel(spectra_to_export, excel_path)
+            data_exporter.export_to_excel(spectra_to_export, rutas['excel'], sobrescribir=bool(existentes),
+                                          rutas_entrada=rutas_entrada)
 
-            self.status_var.set(f"Generando archivo de datos para SciDAVis...")
+            self.status_var.set("Generando archivo para Origin...")
             self.root.update_idletasks()
-            data_exporter.export_to_scidavis(spectra_to_export, scidavis_tsv_path)
+            x_compartida = data_exporter.export_to_origin(
+                spectra_to_export, rutas['origin'], decimal=decimal,
+                sobrescribir=bool(existentes), rutas_entrada=rutas_entrada)
 
             self.status_var.set("¡Exportación completada con éxito!")
-            messagebox.showinfo("Éxito", 
-                                f"Los {len(spectra_to_export)} espectros seleccionados se han guardado en:\n\n"
-                                f"• {os.path.basename(excel_path)}\n"
-                                f"• {os.path.basename(scidavis_tsv_path)}")
-            
-            self.processing_applied = False 
-            return True 
-        
+            estructura = ("una columna X común y una Y por espectro" if x_compartida else
+                          "pares de columnas X Y por espectro (las rejillas X no coinciden; no se ha interpolado)")
+            messagebox.showinfo(
+                "Éxito",
+                f"Los {len(spectra_to_export)} espectros seleccionados se han guardado en:\n\n"
+                f"• {os.path.basename(rutas['excel'])}\n"
+                f"• {os.path.basename(rutas['origin'])} ({estructura}; decimal '{decimal}')\n\n"
+                "En Origin: las filas 1, 2 y 3 son nombre largo, unidades y comentarios. "
+                "Si Origin no las reconoce solo, indícalo en las opciones de importación ASCII"
+                + ("." if x_compartida else " y pon la designación de columnas en (XY)."))
+
+            self.processing_applied = False
+            return True
+
         except Exception as e:
             self.status_var.set("Error durante la exportación.")
             self.show_error(e)
             return False
+
+    def _preguntar_decimal_origin(self):
+        """Pregunta el separador decimal del archivo para Origin. None si se cancela."""
+        ventana = tk.Toplevel(self.root)
+        ventana.title("Exportar para Origin")
+        ventana.transient(self.root)
+        ventana.resizable(False, False)
+        eleccion = tk.StringVar(value=getattr(self, 'decimal_origin', ','))
+        resultado = {'valor': None}
+        marco = ttk.Frame(ventana, padding=15)
+        marco.pack(fill="both", expand=True)
+        ttk.Label(marco, text="Separador decimal en el archivo para Origin:").pack(anchor="w", pady=(0, 8))
+        ttk.Radiobutton(marco, text="Coma (1,5): Windows configurado en español", variable=eleccion, value=',').pack(anchor="w")
+        ttk.Radiobutton(marco, text="Punto (1.5): Windows en inglés u Origin configurado con punto", variable=eleccion, value='.').pack(anchor="w")
+        ttk.Label(marco, text="Origin usa por defecto el separador de la configuración regional de Windows.",
+                  font=('Arial', 9)).pack(anchor="w", pady=(8, 10))
+        botones = ttk.Frame(marco)
+        botones.pack(fill="x")
+
+        def aceptar():
+            resultado['valor'] = eleccion.get()
+            ventana.destroy()
+
+        ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="right", padx=4)
+        ttk.Button(botones, text="Aceptar", command=aceptar).pack(side="right")
+        ventana.bind('<Return>', lambda _e: aceptar())
+        ventana.bind('<Escape>', lambda _e: ventana.destroy())
+        ventana.grab_set()
+        self.root.wait_window(ventana)
+        if resultado['valor'] is not None:
+            self.decimal_origin = resultado['valor']
+        return resultado['valor']
 
     def show_error(self, *args):
         err = traceback.format_exc()
@@ -670,6 +829,7 @@ class MainAppWindow:
         file_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.menu_bar.add_cascade(label="Archivo", menu=file_menu)
         file_menu.add_command(label="Cargar Nueva Carpeta", command=self._return_to_load_view)
+        file_menu.add_command(label="Ver avisos de lectura", command=self._mostrar_informe_lectura)
         file_menu.add_separator()
         file_menu.add_command(label="Salir", command=self.root.quit)
 
@@ -710,6 +870,8 @@ class MainAppWindow:
     def _on_reset_processing(self):
         for spec in self.loaded_spectra:
             spec['processed_dataframe'] = None
+            spec['procesado'] = ''
+            spec['ediciones'] = []
         
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
         self.current_plot_uses_processed = False

@@ -1,107 +1,313 @@
 # spectraconverter_v4/src/data_exporter.py
+"""
+Exportación a Excel (.xlsx) y a texto delimitado para Origin.
 
-import pandas as pd
+Reglas que se cumplen aquí:
+- No se inventa ningún dato: no se interpola, no se extrapola y no se
+  rellena con ceros. Si los espectros tienen rejillas X distintas, cada uno
+  lleva su propia columna X y las celdas que sobran quedan vacías.
+- Los valores se escriben con precisión completa.
+- Nunca se sobrescribe un archivo existente salvo que se pida explícitamente
+  (sobrescribir=True), y nunca se escribe sobre un archivo de entrada.
+"""
+
+import math
 import os
-import re
+
+import numpy as np
 from openpyxl import Workbook
-from openpyxl.utils.dataframe import dataframe_to_rows
-from openpyxl.chart import ScatterChart, Reference, Series
+from openpyxl.chart import Reference, ScatterChart, Series
 from openpyxl.styles import Alignment, Font
 
-def export_to_excel(spectra_data, output_path):
+EXTENSION_ORIGIN = '.dat'
+
+
+class ErrorExportacion(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------
+# Comprobaciones previas
+# --------------------------------------------------------------------------
+
+def rutas_de_salida(ruta_base):
+    """Rutas que genera una exportación a partir del nombre elegido."""
+    base, _ = os.path.splitext(ruta_base)
+    return {'excel': base + '.xlsx', 'origin': base + '_Origin' + EXTENSION_ORIGIN}
+
+
+def _misma_ruta(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def comprobar_salidas(rutas_salida, rutas_entrada):
     """
-    Exporta los datos crudos y procesados a un archivo Excel con un gráfico.
+    Devuelve (existentes, coinciden_con_entrada).
+    - existentes: rutas de salida que ya existen (hay que preguntar).
+    - coinciden_con_entrada: rutas de salida que son archivos de medidas
+      cargados (no se permite escribir ahí nunca).
     """
-    wb = Workbook()
-    
-    ws_proc = wb.active
-    ws_proc.title = "Datos Procesados"
-    
-    col_index = 1
+    existentes = [r for r in rutas_salida if os.path.exists(r)]
+    coinciden = [r for r in rutas_salida
+                 if os.path.exists(r) and any(_misma_ruta(r, e) for e in rutas_entrada)]
+    return existentes, coinciden
+
+
+def _preparar_destino(ruta, sobrescribir, rutas_entrada):
+    if any(os.path.exists(ruta) and _misma_ruta(ruta, e) for e in rutas_entrada):
+        raise ErrorExportacion(f"No se puede escribir sobre un archivo de medidas: {ruta}")
+    if os.path.exists(ruta) and not sobrescribir:
+        raise FileExistsError(ruta)
+
+
+def _comprobar_valores(spectra_data, para_excel=False):
+    """
+    Rechaza valores que no se pueden exportar sin cambiarlos: NaN, infinitos
+    y, en Excel, números fuera de su rango (Excel no admite más de ~1e308 ni
+    números subnormales). Mejor un error claro que una celda vacía en silencio.
+    """
+    problemas = []
     for spec in spectra_data:
-        df_to_write = spec['processed_dataframe'] if spec['processed_dataframe'] is not None else spec['dataframe']
-        ws_proc.merge_cells(start_row=1, start_column=col_index, end_row=1, end_column=col_index + 1)
-        title_cell = ws_proc.cell(row=1, column=col_index, value=spec['filename'])
-        title_cell.font = Font(bold=True, name='Calibri')
-        title_cell.alignment = Alignment(horizontal='center', vertical='center')
-        
-        for r in dataframe_to_rows(df_to_write, index=False, header=True):
-            ws_proc.append(r)
-        
-        last_row = ws_proc.max_row
-        first_row = last_row - len(df_to_write)
-        ws_proc.move_range(f"A{first_row}:{ws_proc.cell(row=last_row, column=2).column_letter}{last_row}", 
-                           rows=-(first_row - 2), cols=col_index - 1)
+        for nombre_df, df in (('procesado', spec.get('processed_dataframe')), ('crudo', spec['dataframe'])):
+            if df is None:
+                continue
+            for col in ('x', 'y'):
+                for i, v in enumerate(df[col].tolist()):
+                    malo = not math.isfinite(v)
+                    if not malo and para_excel and v != 0:
+                        malo = abs(v) > 9.99e307 or abs(v) < 2.2250738585072014e-308
+                    if malo:
+                        problemas.append(f"{spec['filename']} ({nombre_df}), punto {i + 1}, {col.upper()} = {v!r}")
+    if problemas:
+        destino = "Excel" if para_excel else "el archivo"
+        lista = "\n".join(problemas[:10]) + (f"\n... y {len(problemas) - 10} más" if len(problemas) > 10 else "")
+        raise ErrorExportacion(f"Hay valores que no se pueden guardar en {destino} sin cambiarlos:\n{lista}")
 
-        col_index += 3
 
-    ws_raw = wb.create_sheet("Datos Crudos")
-    col_index = 1
-    for spec in spectra_data:
-        df_to_write = spec['dataframe']
-        ws_raw.merge_cells(start_row=1, start_column=col_index, end_row=1, end_column=col_index + 1)
-        title_cell = ws_raw.cell(row=1, column=col_index, value=spec['filename'])
-        title_cell.font = Font(bold=True, name='Calibri')
-        title_cell.alignment = Alignment(horizontal='center', vertical='center')
-        for r in dataframe_to_rows(df_to_write, index=False, header=True):
-            ws_raw.append(r)
-        last_row = ws_raw.max_row
-        first_row = last_row - len(df_to_write)
-        ws_raw.move_range(f"A{first_row}:{ws_raw.cell(row=last_row, column=2).column_letter}{last_row}", 
-                           rows=-(first_row - 2), cols=col_index - 1)
-        col_index += 3
+def _poner(ws, fila, col, valor):
+    """Escribe una celda. Un texto que empieza por '=' se guarda como texto, no como fórmula."""
+    celda = ws.cell(row=fila, column=col, value=valor)
+    if isinstance(valor, str) and valor.startswith('='):
+        celda.data_type = 's'
+    return celda
 
-    chart = ScatterChart()
-    chart.title = "Espectros Procesados"
-    chart.x_axis.title = "Longitud de onda (nm)"
-    chart.y_axis.title = "Intensidad / Absorbancia"
-    chart.legend.position = 'b'
 
+# --------------------------------------------------------------------------
+# Datos de cada espectro
+# --------------------------------------------------------------------------
+
+def _df_exportado(spec):
+    return spec['processed_dataframe'] if spec.get('processed_dataframe') is not None else spec['dataframe']
+
+
+def _estado(spec):
+    """Texto con lo que se ha hecho a los datos exportados de este espectro."""
+    partes = []
+    if spec.get('processed_dataframe') is not None and spec.get('procesado'):
+        partes.append(f"Procesado: {spec['procesado']}")
+    elif spec.get('processed_dataframe') is not None:
+        partes.append("Procesado")
+    else:
+        partes.append("Datos crudos")
+    n = len(spec.get('ediciones') or [])
+    if n:
+        partes.append(f"{n} valores editados a mano")
+    return '. '.join(partes)
+
+
+def _etiqueta(columna, por_defecto):
+    return columna.etiqueta if columna is not None else por_defecto
+
+
+def _nombre(columna, por_defecto):
+    return columna.nombre if columna is not None else por_defecto
+
+
+def _unidad(columna):
+    return columna.unidad if columna is not None else ''
+
+
+def _etiqueta_comun(columnas, por_defecto):
+    etiquetas = {c.etiqueta for c in columnas if c is not None}
+    return etiquetas.pop() if len(etiquetas) == 1 else por_defecto
+
+
+# --------------------------------------------------------------------------
+# Excel
+# --------------------------------------------------------------------------
+
+def _escribir_bloques(ws, spectra_data, usar_procesado):
+    """Cada espectro en dos columnas: fila 1 nombre, 2 estado, 3 cabeceras, 4+ datos."""
+    negrita = Font(bold=True)
     for i, spec in enumerate(spectra_data):
         col = i * 3 + 1
-        x_ref = Reference(ws_proc, min_col=col, min_row=3, max_row=ws_proc.max_row)
-        y_ref = Reference(ws_proc, min_col=col + 1, min_row=2, max_row=ws_proc.max_row)
-        series = Series(y_ref, x_ref, title_from_data=True)
-        chart.series.append(series)
+        df = _df_exportado(spec) if usar_procesado else spec['dataframe']
+        ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + 1)
+        celda = _poner(ws, 1, col, spec['filename'])
+        celda.font = negrita
+        celda.alignment = Alignment(horizontal='center')
+        ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 1)
+        estado = _estado(spec) if usar_procesado else "Datos crudos (tal como se leyeron)"
+        _poner(ws, 2, col, estado)
+        _poner(ws, 3, col, _etiqueta(spec.get('x_col'), 'X')).font = negrita
+        _poner(ws, 3, col + 1, _etiqueta(spec.get('y_col'), 'Y')).font = negrita
+        for fila, (x, y) in enumerate(zip(df['x'].tolist(), df['y'].tolist()), start=4):
+            _poner(ws, fila, col, x)
+            _poner(ws, fila, col + 1, y)
 
-    chart_anchor_col = ws_proc.cell(row=1, column=col_index + 1).column_letter
-    ws_proc.add_chart(chart, f"{chart_anchor_col}2")
-    
+
+def _hoja_lectura(ws, spectra_data):
+    negrita = Font(bold=True)
+    fila = 1
+    _poner(ws, fila, 1, "Origen de los datos y avisos de lectura").font = negrita
+    fila += 2
+    lecturas_vistas = set()
+    for spec in spectra_data:
+        lectura = spec.get('lectura')
+        _poner(ws, fila, 1, spec['filename']).font = negrita
+        fila += 1
+        filas = [
+            ("Archivo", spec.get('ruta', '')),
+            ("Columna X", _etiqueta(spec.get('x_col'), 'X')),
+            ("Columna Y", _etiqueta(spec.get('y_col'), 'Y')),
+            ("Estado", _estado(spec)),
+        ]
+        if lectura is not None:
+            filas += [
+                ("Codificación", lectura.codificacion),
+                ("Separador", lectura.separador),
+                ("Decimal", lectura.decimal),
+                ("Líneas de datos", f"{lectura.linea_inicio}-{lectura.linea_fin}"),
+                ("Puntos", len(spec['dataframe'])),
+            ]
+        for clave, valor in filas:
+            _poner(ws, fila, 1, clave)
+            _poner(ws, fila, 2, valor)
+            fila += 1
+        for ed in spec.get('ediciones') or []:
+            _poner(ws, fila, 1, "Edición manual")
+            _poner(ws, fila, 2, ed)
+            fila += 1
+        if lectura is not None and id(lectura) not in lecturas_vistas:
+            lecturas_vistas.add(id(lectura))
+            for aviso in lectura.avisos:
+                _poner(ws, fila, 1, "Aviso")
+                _poner(ws, fila, 2, aviso)
+                fila += 1
+            for clave, valor in lectura.metadatos.items():
+                _poner(ws, fila, 1, f"Metadato: {clave}")
+                _poner(ws, fila, 2, valor)
+                fila += 1
+            if lectura.cabecera:
+                _poner(ws, fila, 1, "Cabecera original")
+                for linea in lectura.cabecera:
+                    _poner(ws, fila, 2, linea)
+                    fila += 1
+        fila += 1
+    ws.column_dimensions['A'].width = 22
+    ws.column_dimensions['B'].width = 80
+
+
+def export_to_excel(spectra_data, output_path, sobrescribir=False, rutas_entrada=()):
+    """Exporta datos (procesados o crudos), datos crudos y origen/metadatos, con gráfica."""
+    if not spectra_data:
+        raise ErrorExportacion("No hay espectros para exportar.")
+    _comprobar_valores(spectra_data, para_excel=True)
+    _preparar_destino(output_path, sobrescribir, rutas_entrada)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Datos"
+    _escribir_bloques(ws, spectra_data, usar_procesado=True)
+    _escribir_bloques(wb.create_sheet("Datos crudos"), spectra_data, usar_procesado=False)
+    _hoja_lectura(wb.create_sheet("Lectura y metadatos"), spectra_data)
+
+    chart = ScatterChart()
+    chart.title = "Espectros"
+    chart.style = 13
+    chart.x_axis.title = _etiqueta_comun([s.get('x_col') for s in spectra_data], "X")
+    chart.y_axis.title = _etiqueta_comun([s.get('y_col') for s in spectra_data], "Y")
+    chart.x_axis.delete = False
+    chart.y_axis.delete = False
+    chart.legend.position = 'b'
+    for i, spec in enumerate(spectra_data):
+        n = len(_df_exportado(spec))
+        if n == 0:
+            continue
+        col = i * 3 + 1
+        x_ref = Reference(ws, min_col=col, min_row=4, max_row=3 + n)
+        y_ref = Reference(ws, min_col=col + 1, min_row=4, max_row=3 + n)
+        serie = Series(y_ref, x_ref, title=spec['filename'])
+        serie.marker.symbol = 'none'
+        chart.series.append(serie)
+    ws.add_chart(chart, ws.cell(row=4, column=len(spectra_data) * 3 + 1).coordinate)
+
     wb.save(output_path)
 
 
-def export_to_scidavis(spectra_data, output_path):
+# --------------------------------------------------------------------------
+# Origin
+# --------------------------------------------------------------------------
+
+def _texto_celda(texto):
+    return str(texto).replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+
+
+def _numero(valor, decimal):
+    texto = repr(float(valor))
+    if texto.endswith('.0'):
+        texto = texto[:-2]
+    return texto.replace('.', ',') if decimal == ',' else texto
+
+
+def _x_compartida(spectra_data):
+    primera = _df_exportado(spectra_data[0])['x'].to_numpy()
+    return all(np.array_equal(_df_exportado(s)['x'].to_numpy(), primera) for s in spectra_data[1:])
+
+
+def export_to_origin(spectra_data, output_path, decimal=',', sobrescribir=False, rutas_entrada=()):
     """
-    Exporta los datos procesados a un archivo .tsv (tab-separated) para SciDAVis/Origin.
+    Texto delimitado por tabuladores para importar en Origin.
+
+    Cabecera (según los valores por defecto de impASC de Origin):
+      fila 1 = nombre largo, fila 2 = unidades, fila 3 = comentarios.
+    Si todos los espectros tienen exactamente la misma X se escribe una sola
+    columna X; si no, pares X Y por espectro. Las celdas sin dato quedan
+    vacías. Devuelve True si la X es compartida.
     """
     if not spectra_data:
-        return
+        raise ErrorExportacion("No hay espectros para exportar.")
+    if decimal not in ('.', ','):
+        raise ValueError("decimal debe ser '.' o ','")
+    _comprobar_valores(spectra_data)
+    _preparar_destino(output_path, sobrescribir, rutas_entrada)
 
-    def sanitize_header(fname):
-        """Limpia un nombre de archivo para que sea una cabecera de columna segura."""
-        name_without_ext = os.path.splitext(fname)[0]
-        sanitized_name = re.sub(r'[^a-zA-Z0-9_]', '_', name_without_ext)
-        return sanitized_name
+    compartida = _x_compartida(spectra_data)
+    columnas = []   # (nombre largo, unidad, comentario, valores)
+    if compartida:
+        x0 = spectra_data[0]
+        columnas.append((_nombre(x0.get('x_col'), 'X'), _unidad(x0.get('x_col')), '',
+                         _df_exportado(x0)['x'].tolist()))
+    for spec in spectra_data:
+        df = _df_exportado(spec)
+        comentario = f"{spec.get('archivo', spec['filename'])}. {_estado(spec)}"
+        if not compartida:
+            columnas.append((_nombre(spec.get('x_col'), 'X'), _unidad(spec.get('x_col')),
+                             spec['filename'], df['x'].tolist()))
+        columnas.append((spec['filename'], _unidad(spec.get('y_col')), comentario, df['y'].tolist()))
 
-    base_spec = spectra_data[0]
-    df_final = base_spec['processed_dataframe'] if base_spec['processed_dataframe'] is not None else base_spec['dataframe']
-    df_final = df_final.rename(columns={'intensity': sanitize_header(base_spec['filename'])})
+    n_filas = max(len(c[3]) for c in columnas)
+    lineas = [
+        '\t'.join(_texto_celda(c[0]) for c in columnas),
+        '\t'.join(_texto_celda(c[1]) for c in columnas),
+        '\t'.join(_texto_celda(c[2]) for c in columnas),
+    ]
+    for i in range(n_filas):
+        lineas.append('\t'.join(_numero(c[3][i], decimal) if i < len(c[3]) else '' for c in columnas))
 
-    for spec in spectra_data[1:]:
-        df_to_merge = spec['processed_dataframe'] if spec['processed_dataframe'] is not None else spec['dataframe']
-        df_to_merge = df_to_merge.rename(columns={'intensity': sanitize_header(spec['filename'])})
-        df_final = pd.merge(df_final, df_to_merge, on='wavelength', how='outer')
-
-    df_final = df_final.sort_values(by='wavelength').reset_index(drop=True)
-    df_final = df_final.interpolate(method='linear', limit_direction='both', axis=0)
-    df_final.fillna(0, inplace=True)
-    
-    # Exportamos con coma decimal, que es lo más compatible para importación manual en sistemas en español.
-    df_final.to_csv(
-        output_path, 
-        sep='\t',
-        index=False,
-        decimal=',',
-        float_format='%.6f',
-        encoding='utf-8-sig'
-    )
+    with open(output_path, 'w', encoding='utf-8-sig', newline='') as f:
+        f.write('\r\n'.join(lineas) + '\r\n')
+    return compartida

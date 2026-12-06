@@ -17,9 +17,8 @@ Responde y escribe la documentación y los comentarios en español.
    rellenar con ceros ni recortar en silencio. Si hace falta alinear espectros
    con rejillas distintas, tiene que ser una opción explícita, avisada en la
    interfaz y anotada en el archivo exportado.
-   - Problema conocido: `export_to_scidavis` en `src/data_exporter.py` hace
-     ahora mismo `interpolate(limit_direction='both')` + `fillna(0)`. Hay que
-     corregirlo.
+   - Resuelto: la antigua `export_to_scidavis` interpolaba y rellenaba con
+     ceros; se ha sustituido por `export_to_origin`, que no lo hace.
 3. **Nunca leer, usar ni subir las claves de `keystore/`.** Son las claves
    privadas de firma de tufup. La carpeta está en `.gitignore` y así debe
    seguir. Generar claves o firmar releases lo hace solo el usuario.
@@ -81,16 +80,23 @@ archivos de medida.
 
 - `main.py`: arranque, pantalla de carga y comprobación de actualizaciones (tufup).
 - `src/ui.py`: interfaz principal (Tkinter + tkinterdnd2).
-- `src/data_parser.py`: lectura de archivos. Ahora solo lee dos columnas
-  separadas por espacios en blanco; no admite CSV con comas ni punto y coma,
-  ni varias columnas Y. Además, `src/ui.py` solo acepta `.txt` y `.asc`.
+- `src/data_parser.py`: lectura de archivos (`.txt`, `.asc`, `.csv`, `.tsv`).
+  `leer_archivo` detecta codificación, separador, decimal, bloque de datos,
+  nombres/unidades de columna y metadatos de cabecera, y devuelve avisos de
+  todo lo que no se ha leído. `espectros_desde_lectura` crea un espectro por
+  columna Y. Internamente las columnas de cada espectro se llaman `x` e `y`.
 - `src/data_processor.py`: suavizado (media móvil, Savitzky-Golay) y línea
   base (mínimo, airPLS en `src/pybaselines_local.py`).
 - `src/data_plotter.py`: gráficas (matplotlib).
-- `src/data_exporter.py`: exportación a Excel y a texto para SciDAVis/Origin.
+- `src/data_exporter.py`: exportación a Excel (datos, datos crudos y hoja de
+  lectura/metadatos) y a texto tabulado para Origin (`_Origin.dat`: filas 1-3
+  = nombre largo, unidades, comentarios; X común o pares X Y; sin interpolar).
+  Nunca sobrescribe sin permiso ni escribe sobre archivos de entrada.
+  `originpro` sigue pendiente.
 - `manage_repo.py`, `update.py`, `repo/`, `assets/metadata/root.json`:
   actualizaciones con tufup (pendiente de revisar; ver más abajo).
-- No hay tests todavía. Van en `tests/`, con pytest.
+- Tests en `tests/` con pytest (`requirements-dev.txt`). Los archivos
+  sintéticos se generan con `tests/fixtures/generar_sinteticos.py`.
 
 ## Pruebas
 

@@ -1,9 +1,16 @@
 # spectraconverter_v4/src/data_plotter.py
 
 import tkinter as tk
-import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
+
+from .tema import estilo_grafica
+
+def _etiqueta_comun(columnas, por_defecto):
+    """Etiqueta de eje: la de las columnas si todas coinciden; si no, genérica."""
+    etiquetas = {c.etiqueta for c in columnas if c is not None}
+    return etiquetas.pop() if len(etiquetas) == 1 else por_defecto
+
 
 class SpectraPlotter:
     def __init__(self, parent_frame):
@@ -28,17 +35,17 @@ class SpectraPlotter:
         self.ax.clear()
         self.plotted_lines.clear()
 
-        y_label = "Intensidad (procesado)" if use_processed else "Intensidad (crudo)"
+        x_label = _etiqueta_comun([s.get('x_col') for s in spectra_data], "X")
+        y_label = _etiqueta_comun([s.get('y_col') for s in spectra_data], "Y")
+        y_label += " (procesado)" if use_processed else " (crudo)"
 
         for spectrum in spectra_data:
             filename = spectrum['filename']
             df_to_plot = spectrum['processed_dataframe'] if use_processed and spectrum['processed_dataframe'] is not None else spectrum['dataframe']
-            y_col_name = 'intensity'
-            
-            line, = self.ax.plot(df_to_plot['wavelength'], df_to_plot[y_col_name], label=filename)
+            line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=filename)
             self.plotted_lines[filename] = line
         
-        self.ax.set_xlabel("Longitud de onda (nm)")
+        self.ax.set_xlabel(x_label)
         self.ax.set_ylabel(y_label)
         self.ax.legend()
         self.ax.grid(True, linestyle='--', alpha=0.6)
