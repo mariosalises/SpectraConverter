@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinterdnd2 import DND_FILES
 import os
+import sys
 import traceback
 from .utils import resource_path
 from PIL import Image, ImageTk, ImageEnhance
@@ -65,9 +66,15 @@ class MainAppWindow:
         self.root.protocol("WM_DELETE_WINDOW", self._on_closing)
 
     def set_window_icon(self):
+        icon_path = resource_path('assets/app_icon.ico')
         try:
-            icon_path = resource_path('assets/app_icon.ico')
-            self.root.iconbitmap(icon_path)
+            if sys.platform == 'win32':
+                self.root.iconbitmap(icon_path)
+            else:
+                # .ico solo vale en Windows; en macOS/Linux se usa el PNG.
+                icon_path = resource_path('assets/icono.png')
+                self.app_icon = tk.PhotoImage(file=icon_path)
+                self.root.iconphoto(True, self.app_icon)
         except tk.TclError:
             print(f"Advertencia: No se pudo encontrar el icono en '{icon_path}'.")
 
@@ -524,15 +531,15 @@ class MainAppWindow:
         is_lumi = hasattr(self, 'current_exp_type') and self.current_exp_type == 'lumi'
         is_uvvis = hasattr(self, 'current_exp_type') and self.current_exp_type == 'uvvis'
 
-        if hasattr(self, 'ma_params_frame'):
+        if hasattr(self, 'ma_params_frame') and self.ma_params_frame.winfo_exists():
             if is_lumi and self.smoothing_method.get() == 'moving_average': self.ma_params_frame.grid()
             else: self.ma_params_frame.grid_remove()
         
-        if hasattr(self, 'sg_params_frame'):
+        if hasattr(self, 'sg_params_frame') and self.sg_params_frame.winfo_exists():
             if is_lumi and self.smoothing_method.get() == 'savgol': self.sg_params_frame.grid()
             else: self.sg_params_frame.grid_remove()
 
-        if hasattr(self, 'airpls_params_frame'):
+        if hasattr(self, 'airpls_params_frame') and self.airpls_params_frame.winfo_exists():
             if is_uvvis and self.baseline_method.get() == 'airpls': self.airpls_params_frame.grid()
             else: self.airpls_params_frame.grid_remove()
         
