@@ -3,45 +3,58 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinterdnd2 import DND_FILES
+import math
 import os
 import sys
 import traceback
-from .utils import resource_path
+from .utils import EXTENSIONES_ADMITIDAS, imagen_reducida, resource_path
 from PIL import Image, ImageTk, ImageEnhance
 
-from . import data_parser
-from . import data_plotter
-from . import data_processor
-from . import data_exporter
+from . import tema
+
+# data_parser, data_plotter, data_processor y data_exporter se importan dentro
+# de las funciones que los usan: cargan pandas, matplotlib y scipy, que tardan
+# en importarse y no hacen falta para enseñar la ventana inicial.
+
+COLORES = tema.COLORES
+
+
+def precargar_modulos_pesados():
+    """
+    Importa en segundo plano lo que tarda en cargar, para que al soltar la
+    primera carpeta ya esté listo. Solo importa módulos: no toca Tk, así que
+    es seguro hacerlo fuera del hilo principal.
+    """
+    def trabajo():
+        try:
+            from . import data_parser, data_exporter, data_processor  # noqa: F401  (pandas, openpyxl)
+            import matplotlib.figure  # noqa: F401
+            import matplotlib.backends.backend_agg  # noqa: F401
+            import scipy.signal  # noqa: F401
+            import scipy.sparse.linalg  # noqa: F401
+        except Exception as e:   # la precarga es opcional: si falla, se importará al usarlo
+            print(f"Aviso: no se pudo precargar un módulo: {e}")
+
+    import threading
+    threading.Thread(target=trabajo, name="precarga", daemon=True).start()
+
 
 class MainAppWindow:
     def __init__(self, root):
         self.root = root
-        self.root.title("Spectra Converter v4.0")
-        self.load_view_size = "800x600"
-        self.processing_view_size = "1200x700"
-        self.load_view_minsize = (600, 450)
-        self.processing_view_minsize = (900, 600)
+        self.root.title("Spectra Converter")
+        self.load_view_size = "820x600"
+        self.processing_view_size = "1240x760"
+        self.load_view_minsize = (640, 480)
+        self.processing_view_minsize = (980, 620)
         self.root.geometry(self.load_view_size)
         self.root.minsize(self.load_view_minsize[0], self.load_view_minsize[1])
-        self.root.configure(bg='#E6E6FA')
-        
+
+        self.fuentes = tema.aplicar(self.root)
         self._create_menu()
         self.set_window_icon()
-        
-        style = ttk.Style(self.root)
-        style.theme_use('clam')
-        style.configure('TFrame', background='#E6E6FA')
-        style.configure('TLabel', background='#E6E6FA', font=('Arial', 10))
-        style.configure('Status.TLabel', font=('Arial', 9), background='#E6E6FA')
-        style.configure('Drop.TLabel', background='#FFFFFF', bordercolor='#8A2BE2', foreground='#A9A9A9')
-        style.map('Drop.TLabel', background=[('active', '#F0E8FF')], bordercolor=[('active', '#4B0082')], foreground=[('active', '#4B0082')])
-        style.configure('TButton', padding=6, font=('Arial', 10))
-        style.configure('Big.TButton', font=('Arial', 12, 'bold'), padding=10)
-        style.configure('White.TFrame', background='white')
-        style.configure('White.TCheckbutton', background='white')
-        
-        self.original_watermark_img = self.load_original_image('assets/icono.png')
+
+        self.original_watermark_img = None
         self.watermark_photo = None
         self.resize_job = None
         self.loaded_spectra = []
@@ -51,16 +64,20 @@ class MainAppWindow:
         self.processing_applied = False
         self.current_plot_uses_processed = False
         self.table_row_to_index = {}
+        self.exp_buttons = {}
 
         self.status_var = tk.StringVar(value="Listo para cargar archivos.")
-        status_bar = ttk.Label(self.root, textvariable=self.status_var, relief="sunken", padding=5, style='Status.TLabel')
-        status_bar.pack(side="bottom", fill="x")
-        self.main_container = ttk.Frame(self.root, style='TFrame')
+        barra = ttk.Frame(self.root)
+        barra.pack(side="bottom", fill="x")
+        ttk.Separator(barra, orient="horizontal").pack(fill="x")
+        ttk.Label(barra, textvariable=self.status_var, style='Status.TLabel').pack(fill="x")
+
+        self.main_container = ttk.Frame(self.root, style='Fondo.TFrame')
         self.main_container.pack(expand=True, fill="both")
-        self.load_frame = ttk.Frame(self.main_container, style='TFrame')
-        self.processing_frame = ttk.Frame(self.main_container, style='TFrame')
+        self.load_frame = ttk.Frame(self.main_container, style='Fondo.TFrame')
+        self.processing_frame = ttk.Frame(self.main_container, style='Fondo.TFrame')
+        self._processing_widgets_creados = False
         self.create_load_widgets()
-        self.create_processing_widgets()
         self.show_load_view()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_closing)
@@ -71,21 +88,20 @@ class MainAppWindow:
             if sys.platform == 'win32':
                 self.root.iconbitmap(icon_path)
             else:
-                # .ico solo vale en Windows; en macOS/Linux se usa el PNG.
-                icon_path = resource_path('assets/icono.png')
-                self.app_icon = tk.PhotoImage(file=icon_path)
+                # .ico solo vale en Windows; en macOS/Linux se usa el PNG, reducido (es de 1042 px).
+                icon_path = 'assets/icono.png'
+                self.app_icon = ImageTk.PhotoImage(imagen_reducida(icon_path, 128))
                 self.root.iconphoto(True, self.app_icon)
-        except tk.TclError:
-            print(f"Advertencia: No se pudo encontrar el icono en '{icon_path}'.")
+        except (tk.TclError, OSError):
+            print(f"Advertencia: No se pudo cargar el icono '{icon_path}'.")
 
     def load_original_image(self, relative_path):
         try:
-            image_path = resource_path(relative_path)
-            return Image.open(image_path).convert("RGBA")
+            return imagen_reducida(relative_path, 220)
         except Exception as e:
             print(f"Advertencia: No se pudo cargar la imagen de marca de agua: {e}")
             return None
-    
+
     def center_window(self):
         self.root.update_idletasks()
         width = self.root.winfo_width()
@@ -104,6 +120,7 @@ class MainAppWindow:
         self.load_frame.pack(expand=True, fill="both")
 
     def show_processing_view(self):
+        self._asegurar_vista_procesado()
         self.root.geometry(self.processing_view_size)
         self.root.minsize(self.processing_view_minsize[0], self.processing_view_minsize[1])
         self.root.after(10, self.center_window)
@@ -114,83 +131,183 @@ class MainAppWindow:
         self._populate_spectra_list()
         self._sync_table_selector()
         self._refresh_data_table()
-        
+
+    # ------------------------------------------------------------------ Carga
+
     def create_load_widgets(self):
-        main_frame_content = ttk.Frame(self.load_frame, padding="10", style='TFrame')
-        main_frame_content.pack(expand=True, fill="both")
-        self.drop_zone = ttk.Label(main_frame_content, text="Arrastra una carpeta aquí\no haz clic para seleccionar", font=("Arial", 14, "italic"), relief="solid", padding="20", anchor="center", borderwidth=2, style='Drop.TLabel', compound=tk.CENTER)
-        self.drop_zone.pack(expand=True, fill="both", pady=10)
+        cont = ttk.Frame(self.load_frame, style='Fondo.TFrame', padding=(32, 28, 32, 22))
+        cont.pack(expand=True, fill="both")
+        ttk.Label(cont, text="Spectra Converter", style='Titulo.TLabel').pack(anchor="w")
+        ttk.Label(cont, text="Lee espectros de tus equipos, revísalos y expórtalos a Excel u Origin.",
+                  style='Subtitulo.TLabel').pack(anchor="w", pady=(2, 18))
+
+        self.drop_zone = tk.Canvas(cont, background=COLORES['fondo'], highlightthickness=0, bd=0,
+                                   cursor="hand2")
+        self.drop_zone.pack(expand=True, fill="both")
+        self._drop_activa = False
+        ttk.Label(cont, text="Formatos: " + "  ".join(EXTENSIONES_ADMITIDAS)
+                  + "     ·     Los archivos originales solo se leen; nunca se modifican.",
+                  style='FondoSuave.TLabel').pack(anchor="w", pady=(12, 0))
         self.setup_drop_zone_events()
 
+    def setup_drop_zone_events(self):
+        self.drop_zone.drop_target_register(DND_FILES)
+        self.drop_zone.dnd_bind('<<Drop>>', self.on_drop)
+        self.drop_zone.dnd_bind('<<DropEnter>>', self._al_entrar_arrastre)
+        self.drop_zone.dnd_bind('<<DropLeave>>', self._al_salir_arrastre)
+        self.drop_zone.bind('<Button-1>', self.on_drop_zone_click)
+        self.drop_zone.bind('<Enter>', self.on_enter_drop_zone)
+        self.drop_zone.bind('<Leave>', self.on_leave_drop_zone)
+        self.drop_zone.bind('<Configure>', self.on_resize_drop_zone)
+
+    def _al_entrar_arrastre(self, event):
+        self._dibujar_zona(True)
+        return event.action
+
+    def _al_salir_arrastre(self, event):
+        self._dibujar_zona(False)
+        return event.action
+
+    def on_resize_drop_zone(self, event):
+        if self.resize_job:
+            self.root.after_cancel(self.resize_job)
+        self.resize_job = self.root.after(30, self._dibujar_zona)
+
+    def _dibujar_zona(self, activa=None):
+        """Zona de soltar: rectángulo redondeado con borde discontinuo, icono y textos."""
+        if activa is not None:
+            self._drop_activa = activa
+        c = self.drop_zone
+        c.delete("all")
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 20 or h < 20:
+            return
+        activa = self._drop_activa
+        color = COLORES['acento'] if activa else COLORES['borde_zona']
+        fondo = COLORES['acento_claro'] if activa else COLORES['superficie']
+        r, m = 22, 3
+        x0, y0, x1, y1 = m, m, w - m, h - m
+        puntos = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
+                  x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+        c.create_polygon(puntos, smooth=True, fill=fondo, outline=color, width=2, dash=(8, 6))
+
+        if self.original_watermark_img is None:
+            self.original_watermark_img = self.load_original_image('assets/icono.png')
+        cy = h // 2 - 10
+        if self.original_watermark_img is not None and h > 240:
+            lado = max(64, min(130, h // 4))
+            img = self.original_watermark_img.copy()
+            img.thumbnail((lado, lado))
+            alpha = img.split()[3]
+            img.putalpha(ImageEnhance.Brightness(alpha).enhance(0.95 if activa else 0.6))
+            self.watermark_photo = ImageTk.PhotoImage(img)
+            c.create_image(w // 2, cy - lado // 2 - 6, image=self.watermark_photo)
+            cy += 28
+        titulo = "Suelta la carpeta aquí" if activa else "Arrastra aquí una carpeta con espectros"
+        c.create_text(w // 2, cy, text=titulo, fill=COLORES['acento'] if activa else COLORES['texto'],
+                      font=self.fuentes['seccion'])
+        c.create_text(w // 2, cy + 26, text="o haz clic para elegirla", fill=COLORES['texto_suave'],
+                      font=self.fuentes['normal'])
+
+    def on_enter_drop_zone(self, event):
+        self._dibujar_zona(True)
+
+    def on_leave_drop_zone(self, event):
+        self._dibujar_zona(False)
+
+    # ------------------------------------------------------------------ Procesado
+
+    def _asegurar_vista_procesado(self):
+        """La vista de procesado (matplotlib incluido) se construye la primera vez que hace falta."""
+        if not self._processing_widgets_creados:
+            self.create_processing_widgets()
+            self._processing_widgets_creados = True
+
     def create_processing_widgets(self):
-        control_panel = ttk.Frame(self.processing_frame, width=350, style='TFrame', padding=10)
-        control_panel.pack(side="left", fill="y", padx=(5,0), pady=5)
+        from . import data_plotter
+
+        control_panel = ttk.Frame(self.processing_frame, width=370, style='Tarjeta.TFrame', padding=16)
+        control_panel.pack(side="left", fill="y", padx=(12, 6), pady=12)
         control_panel.pack_propagate(False)
-        view_panel = ttk.Frame(self.processing_frame, style='TFrame', padding=10)
-        view_panel.pack(side="right", expand=True, fill="both", padx=(0,5), pady=5)
+        view_panel = ttk.Frame(self.processing_frame, style='Fondo.TFrame')
+        view_panel.pack(side="right", expand=True, fill="both", padx=(6, 12), pady=12)
 
-        action_frame = ttk.Frame(control_panel, style='TFrame')
-        action_frame.pack(side="bottom", fill="x", pady=(10,0))
-        apply_button = ttk.Button(action_frame, text="Aplicar Cambios", command=self._on_apply_processing)
-        apply_button.pack(side="left", fill="x", expand=True, padx=2)
-        reset_button = ttk.Button(action_frame, text="Restablecer", command=self._on_reset_processing)
-        reset_button.pack(side="left", fill="x", expand=True, padx=2)
-        export_button = ttk.Button(action_frame, text="Exportar", command=self._on_export)
-        export_button.pack(side="right", fill="x", expand=True, padx=2)
+        action_frame = ttk.Frame(control_panel)
+        action_frame.pack(side="bottom", fill="x", pady=(12, 0))
+        ttk.Separator(control_panel, orient="horizontal").pack(side="bottom", fill="x", pady=(12, 0))
+        ttk.Button(action_frame, text="Exportar…", style='Acento.TButton',
+                   command=self._on_export).pack(side="bottom", fill="x", pady=(8, 0))
+        botones = ttk.Frame(action_frame)
+        botones.pack(side="bottom", fill="x")
+        ttk.Button(botones, text="Aplicar", command=self._on_apply_processing).pack(
+            side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(botones, text="Restablecer", command=self._on_reset_processing).pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
 
-        scrollable_content_frame = ttk.Frame(control_panel, style='TFrame')
-        scrollable_content_frame.pack(side="top", fill="both", expand=True)
+        contenido = ttk.Frame(control_panel)
+        contenido.pack(side="top", fill="both", expand=True)
 
-        ttk.Label(scrollable_content_frame, text="1. Elige el tipo de experimento:", font=('Arial', 12, 'bold')).pack(anchor="w", fill="x")
-        exp_type_frame = ttk.Frame(scrollable_content_frame, style='TFrame')
-        exp_type_frame.pack(fill="x", pady=10)
-        uv_vis_button = ttk.Button(exp_type_frame, text="UV-Vis / Absorción", style='Big.TButton', command=lambda: self._show_processing_options('uvvis'))
-        uv_vis_button.pack(side="left", fill="x", expand=True, padx=2)
-        lumi_button = ttk.Button(exp_type_frame, text="Luminiscencia", style='Big.TButton', command=lambda: self._show_processing_options('lumi'))
-        lumi_button.pack(side="right", fill="x", expand=True, padx=2)
+        ttk.Label(contenido, text="PASO 1", style='Paso.TLabel').pack(anchor="w")
+        ttk.Label(contenido, text="Tipo de experimento", style='Seccion.TLabel').pack(anchor="w", pady=(0, 8))
+        exp_type_frame = ttk.Frame(contenido)
+        exp_type_frame.pack(fill="x")
+        for clave, texto, lado in (('uvvis', "UV-Vis / Absorción", "left"), ('lumi', "Luminiscencia", "right")):
+            boton = ttk.Button(exp_type_frame, text=texto, style='Big.TButton',
+                               command=lambda c=clave: self._show_processing_options(c))
+            boton.pack(side=lado, fill="x", expand=True, padx=(0, 4) if lado == "left" else (4, 0))
+            self.exp_buttons[clave] = boton
 
-        self.options_container = ttk.Frame(scrollable_content_frame, style='TFrame')
-        self.options_container.pack(fill="x", pady=10)
+        self.options_container = ttk.Frame(contenido)
+        self.options_container.pack(fill="x", pady=(10, 0))
 
-        list_frame = ttk.LabelFrame(scrollable_content_frame, text="2. Selecciona espectros", padding=10)
-        list_frame.pack(fill="both", expand=True, pady=10)
+        ttk.Label(contenido, text="PASO 2", style='Paso.TLabel').pack(anchor="w", pady=(14, 0))
+        cabecera_lista = ttk.Frame(contenido)
+        cabecera_lista.pack(fill="x", pady=(0, 6))
+        ttk.Label(cabecera_lista, text="Espectros", style='Seccion.TLabel').pack(side="left")
+        ttk.Label(cabecera_lista, text="Mayús+clic: rango", style='Suave.TLabel').pack(side="right")
 
-        self.spectra_list_canvas = tk.Canvas(list_frame, background="#FFFFFF", highlightthickness=0)
+        list_frame = ttk.Frame(contenido, style='Tarjeta.TFrame', padding=1)
+        list_frame.pack(fill="both", expand=True)
+        self.spectra_list_canvas = tk.Canvas(list_frame, background=COLORES['superficie'], highlightthickness=0)
         list_scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.spectra_list_canvas.yview)
-        self.scrollable_frame = ttk.Frame(self.spectra_list_canvas, style='White.TFrame')
+        self.scrollable_frame = ttk.Frame(self.spectra_list_canvas, style='White.TFrame', padding=(6, 4))
         self.spectra_list_canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
         self.spectra_list_canvas.configure(yscrollcommand=list_scrollbar.set)
         list_scrollbar.pack(side="right", fill="y")
         self.spectra_list_canvas.pack(side="left", fill="both", expand=True)
+        self._rueda_desplaza(self.spectra_list_canvas)
 
         self.view_notebook = ttk.Notebook(view_panel)
         self.view_notebook.pack(fill="both", expand=True)
 
-        plot_tab = ttk.Frame(self.view_notebook, style='TFrame')
-        table_tab = ttk.Frame(self.view_notebook, style='TFrame')
+        plot_tab = ttk.Frame(self.view_notebook, padding=8)
+        table_tab = ttk.Frame(self.view_notebook, padding=8)
         self.view_notebook.add(plot_tab, text="Gráfico")
-        self.view_notebook.add(table_tab, text="Tabla de Datos")
+        self.view_notebook.add(table_tab, text="Tabla de datos")
 
-        table_controls = ttk.Frame(table_tab, style='TFrame')
-        table_controls.pack(fill="x", padx=5, pady=(5, 8))
+        table_controls = ttk.Frame(table_tab)
+        table_controls.pack(fill="x", pady=(0, 8))
         ttk.Label(table_controls, text="Espectro:").pack(side="left")
 
         self.table_spectrum_var = tk.StringVar()
-        self.table_spectrum_selector = ttk.Combobox(table_controls, textvariable=self.table_spectrum_var, state="readonly", width=36)
-        self.table_spectrum_selector.pack(side="left", padx=6)
+        self.table_spectrum_selector = ttk.Combobox(table_controls, textvariable=self.table_spectrum_var,
+                                                    state="readonly", width=40)
+        self.table_spectrum_selector.pack(side="left", padx=8)
         self.table_spectrum_selector.bind("<<ComboboxSelected>>", lambda _e: self._refresh_data_table())
 
         self.table_source_var = tk.StringVar(value="Vista: datos crudos")
-        ttk.Label(table_controls, textvariable=self.table_source_var).pack(side="left", padx=8)
+        ttk.Label(table_controls, textvariable=self.table_source_var, style='Suave.TLabel').pack(side="left", padx=8)
+        ttk.Label(table_controls, text="Doble clic en una celda para editarla", style='Suave.TLabel').pack(side="right")
 
-        table_grid_frame = ttk.Frame(table_tab, style='TFrame')
-        table_grid_frame.pack(fill="both", expand=True, padx=5, pady=(0, 5))
+        table_grid_frame = ttk.Frame(table_tab)
+        table_grid_frame.pack(fill="both", expand=True)
 
-        self.data_table = ttk.Treeview(table_grid_frame, columns=("wavelength", "intensity"), show="headings", selectmode="browse")
-        self.data_table.heading("wavelength", text="Longitud de onda (nm)")
-        self.data_table.heading("intensity", text="Intensidad / Absorbancia")
-        self.data_table.column("wavelength", width=170, anchor="e")
-        self.data_table.column("intensity", width=170, anchor="e")
+        self.data_table = ttk.Treeview(table_grid_frame, columns=("x", "y"), show="headings", selectmode="browse")
+        self.data_table.heading("x", text="X")
+        self.data_table.heading("y", text="Y")
+        self.data_table.column("x", width=200, anchor="e")
+        self.data_table.column("y", width=200, anchor="e")
+        self.data_table.tag_configure('par', background=COLORES['fila_par'])
 
         y_scroll = ttk.Scrollbar(table_grid_frame, orient="vertical", command=self.data_table.yview)
         x_scroll = ttk.Scrollbar(table_grid_frame, orient="horizontal", command=self.data_table.xview)
@@ -206,44 +323,45 @@ class MainAppWindow:
 
         self.plotter = data_plotter.SpectraPlotter(plot_tab)
 
-    def setup_drop_zone_events(self):
-        self.drop_zone.drop_target_register(DND_FILES)
-        self.drop_zone.dnd_bind('<<Drop>>', self.on_drop)
-        self.drop_zone.bind('<Button-1>', self.on_drop_zone_click)
-        self.drop_zone.bind('<Enter>', self.on_enter_drop_zone)
-        self.drop_zone.bind('<Leave>', self.on_leave_drop_zone)
-        self.drop_zone.bind('<Configure>', self.on_resize_drop_zone)
+    def _rueda_desplaza(self, canvas):
+        """Rueda del ratón sobre la lista de espectros (Windows, macOS y Linux)."""
+        def rueda(evento):
+            if sys.platform == 'darwin':
+                paso = -evento.delta
+            else:
+                paso = -int(evento.delta / 120) if evento.delta else 0
+            if evento.num == 4:
+                paso = -1
+            elif evento.num == 5:
+                paso = 1
+            if paso:
+                canvas.yview_scroll(paso, "units")
 
-    def on_resize_drop_zone(self, event):
-        if self.resize_job: self.root.after_cancel(self.resize_job)
-        self.resize_job = self.root.after(150, self._perform_resize, event)
+        def activar(_e):
+            canvas.bind_all("<MouseWheel>", rueda)
+            canvas.bind_all("<Button-4>", rueda)
+            canvas.bind_all("<Button-5>", rueda)
 
-    def _perform_resize(self, event):
-        if not self.original_watermark_img: return
-        widget_width, widget_height = event.width, event.height
-        padded_width, padded_height = max(widget_width - 40, 1), max(widget_height - 40, 1)
-        if padded_width < 2 or padded_height < 2: return
-        img_copy = self.original_watermark_img.copy()
-        img_copy.thumbnail((padded_width, padded_height), Image.LANCZOS)
-        alpha = img_copy.split()[3]
-        alpha = ImageEnhance.Brightness(alpha).enhance(0.15)
-        img_copy.putalpha(alpha)
-        self.watermark_photo = ImageTk.PhotoImage(img_copy)
-        self.drop_zone.configure(image=self.watermark_photo)
-        self.drop_zone.image = self.watermark_photo
+        def desactivar(_e):
+            canvas.unbind_all("<MouseWheel>")
+            canvas.unbind_all("<Button-4>")
+            canvas.unbind_all("<Button-5>")
 
-    def on_enter_drop_zone(self, event):
-        self.drop_zone.configure(text="¡Suelta la carpeta aquí!")
-        self.drop_zone.state(['active'])
-        
-    def on_leave_drop_zone(self, event):
-        self.drop_zone.configure(text="Arrastra una carpeta aquí\no haz clic para seleccionar")
-        self.drop_zone.state(['!active'])
-        
+        canvas.bind("<Enter>", activar)
+        canvas.bind("<Leave>", desactivar)
+
+    def _marcar_experimento(self, clave):
+        for k, boton in self.exp_buttons.items():
+            boton.configure(style='Elegido.TButton' if k == clave else 'Big.TButton')
+
     def on_drop(self, event):
         self.on_leave_drop_zone(event) 
-        path = event.data.strip('{}')
-        if path: self.process_folder(path)
+        rutas = self.root.tk.splitlist(event.data)
+        if not rutas:
+            return
+        if len(rutas) > 1:
+            messagebox.showinfo("Varias carpetas", f"Se ha soltado más de un elemento; se carga solo el primero:\n{rutas[0]}")
+        self.process_folder(rutas[0])
 
     def on_drop_zone_click(self, event):
         path = filedialog.askdirectory(title="Selecciona la carpeta con los espectros")
@@ -255,27 +373,69 @@ class MainAppWindow:
         if not os.path.isdir(folder_path):
             self.status_var.set("Error: La ruta soltada no es una carpeta válida."); return
         
-        files_to_process = [f for f in os.listdir(folder_path) if f.lower().endswith(('.txt', '.asc'))]
+        from . import data_parser
+        extensiones = data_parser.EXTENSIONES_ADMITIDAS
+        files_to_process = sorted(
+            (f for f in os.listdir(folder_path)
+             if f.lower().endswith(extensiones) and os.path.isfile(os.path.join(folder_path, f))),
+            key=str.lower)
         if not files_to_process:
-            self.status_var.set(f"Aviso: No se encontraron archivos .txt o .asc."); return
+            self.status_var.set(f"Aviso: No se encontraron archivos {', '.join(extensiones)}."); return
 
-        self.loaded_spectra.clear()
+        espectros = []
+        self.informe_lectura = []
         for filename in files_to_process:
             full_path = os.path.join(folder_path, filename)
-            self.status_var.set(f"Parseando: {filename}...")
+            self.status_var.set(f"Leyendo: {filename}...")
             self.root.update_idletasks()
-            df = data_parser.parse_spectrum_file(full_path)
-            if df is not None:
-                self.loaded_spectra.append({'filename': filename, 'dataframe': df, 'processed_dataframe': None})
+            lectura = data_parser.leer_archivo(full_path)
+            self.informe_lectura.append(lectura)
+            espectros.extend(data_parser.espectros_desde_lectura(lectura))
 
-        if not self.loaded_spectra:
+        if not espectros:
             self.status_var.set("Proceso finalizado. No se pudieron cargar datos válidos.")
-            messagebox.showwarning("Sin datos", "No se pudo extraer ningún espectro válido.")
+            self._mostrar_informe_lectura(titulo="Sin datos")
             return
 
-        self.status_var.set(f"¡Éxito! Se cargaron {len(self.loaded_spectra)} espectros.")
+        self.loaded_spectra = data_parser.etiquetas_unicas(espectros)
+        n_err = sum(1 for l in self.informe_lectura if not l.ok)
+        n_av = sum(1 for l in self.informe_lectura if l.ok and l.avisos)
+        self.status_var.set(
+            f"Se cargaron {len(self.loaded_spectra)} espectros de {len(files_to_process)} archivos"
+            + (f" ({n_err} sin leer, {n_av} con avisos)." if n_err or n_av else "."))
         self.processing_applied = False
         self.show_processing_view()
+        if n_err or n_av:
+            self._mostrar_informe_lectura()
+
+    def _texto_informe_lectura(self):
+        lineas = []
+        for lectura in getattr(self, 'informe_lectura', []):
+            if not lectura.ok:
+                lineas.append(f"✗ {lectura.nombre_archivo}: NO LEÍDO. {lectura.error}")
+            elif lectura.avisos:
+                lineas.append(f"⚠ {lectura.nombre_archivo}:")
+                lineas.extend(f"    - {a}" for a in lectura.avisos)
+        return "\n".join(lineas)
+
+    def _mostrar_informe_lectura(self, titulo="Avisos de lectura"):
+        texto = self._texto_informe_lectura()
+        if not texto:
+            messagebox.showinfo(titulo, "Todos los archivos se han leído sin avisos.")
+            return
+        ventana = tk.Toplevel(self.root)
+        ventana.title(titulo)
+        ventana.geometry("760x420")
+        ventana.transient(self.root)
+        caja = tk.Text(ventana, wrap="word", font=self.fuentes['normal'], relief="flat", padx=10, pady=8,
+                       background=COLORES['superficie'], foreground=COLORES['texto'])
+        barra = ttk.Scrollbar(ventana, orient="vertical", command=caja.yview)
+        caja.configure(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        caja.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        caja.insert("1.0", texto)
+        caja.configure(state="disabled")
+        ttk.Button(ventana, text="Cerrar", command=ventana.destroy).place(relx=1.0, rely=1.0, x=-30, y=-12, anchor="se")
 
     def _populate_spectra_list(self):
         for widget in self.scrollable_frame.winfo_children():
@@ -381,11 +541,16 @@ class MainAppWindow:
         if spectrum is None:
             return
 
+        x_col, y_col = spectrum.get('x_col'), spectrum.get('y_col')
+        self.data_table.heading("x", text=x_col.etiqueta if x_col else "X")
+        self.data_table.heading("y", text=y_col.etiqueta if y_col else "Y")
+
         df_to_show = self._get_df_for_current_view(spectrum)
         max_rows = 6000
 
-        for idx, (_, row) in enumerate(df_to_show.head(max_rows).iterrows()):
-            item = self.data_table.insert('', 'end', values=(f"{row['wavelength']:.6f}", f"{row['intensity']:.6f}"))
+        for idx, (x, y) in enumerate(zip(df_to_show['x'].head(max_rows).tolist(), df_to_show['y'].head(max_rows).tolist())):
+            item = self.data_table.insert('', 'end', values=(f"{x:.10g}", f"{y:.10g}"),
+                                          tags=('par',) if idx % 2 else ())
             self.table_row_to_index[item] = idx
 
         if len(df_to_show) > max_rows:
@@ -427,22 +592,44 @@ class MainAppWindow:
         if row_index is None:
             return
 
+        texto_mostrado = self.data_table.set(row_id, column_id)
+        if new_value_text.strip() == texto_mostrado.strip():
+            return   # no se ha cambiado nada: no se toca el valor (la tabla muestra 10 cifras)
+
         try:
             numeric_value = float(new_value_text.replace(',', '.'))
         except ValueError:
             messagebox.showwarning("Valor inválido", "Solo se permiten valores numéricos en la tabla.")
             return
+        if not math.isfinite(numeric_value):
+            messagebox.showwarning("Valor inválido", "No se admiten valores NaN ni infinitos.")
+            return
 
-        column_name = 'wavelength' if column_id == '#1' else 'intensity'
-        target_df = self._get_df_for_current_view(spectrum)
+        if not self.current_plot_uses_processed and spectrum['processed_dataframe'] is not None:
+            messagebox.showwarning(
+                "Vista de datos crudos",
+                "Estás viendo los datos crudos, que no se editan, y este espectro tiene datos procesados. "
+                "Aplica o restablece el procesado antes de editar.")
+            return
+
+        column_name = 'x' if column_id == '#1' else 'y'
+        # Los datos crudos no se tocan nunca: las ediciones van a una copia
+        # (la de datos procesados) y quedan registradas para la exportación.
+        if spectrum['processed_dataframe'] is None:
+            spectrum['processed_dataframe'] = spectrum['dataframe'].copy()
+        target_df = spectrum['processed_dataframe']
         if row_index >= len(target_df):
             return
 
-        target_df.iloc[row_index, target_df.columns.get_loc(column_name)] = numeric_value
+        col_idx = target_df.columns.get_loc(column_name)
+        valor_anterior = target_df.iloc[row_index, col_idx]
+        target_df.iloc[row_index, col_idx] = numeric_value
+        etiqueta_col = (spectrum.get('x_col') if column_name == 'x' else spectrum.get('y_col'))
+        etiqueta_col = etiqueta_col.etiqueta if etiqueta_col else column_name.upper()
+        spectrum.setdefault('ediciones', []).append(
+            f"Punto {row_index + 1}, {etiqueta_col}: {valor_anterior!r} -> {numeric_value!r}")
 
-        if self.current_plot_uses_processed and spectrum['processed_dataframe'] is None:
-            spectrum['processed_dataframe'] = target_df
-
+        self.current_plot_uses_processed = True
         self.processing_applied = True
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=self.current_plot_uses_processed)
         self._update_full_plot_visibility()
@@ -453,22 +640,24 @@ class MainAppWindow:
         if hasattr(self, 'current_exp_type') and self.current_exp_type == exp_type and self.options_container.winfo_children():
             for widget in self.options_container.winfo_children(): widget.destroy()
             self.current_exp_type = None
+            self._marcar_experimento(None)
             self.status_var.set("Selecciona un tipo de experimento.")
             return
 
         for widget in self.options_container.winfo_children(): widget.destroy()
         self.status_var.set(f"Modo de procesamiento: {exp_type.upper()}")
         self.current_exp_type = exp_type
+        self._marcar_experimento(exp_type)
 
         if exp_type == 'lumi':
-            options_frame = ttk.LabelFrame(self.options_container, text="Opciones de Procesamiento de Luminiscencia", padding=10)
+            options_frame = ttk.LabelFrame(self.options_container, text="Luminiscencia", padding=10)
             options_frame.pack(fill="x")
             options_frame.columnconfigure(1, weight=1)
 
             self.lumi_normalize = tk.BooleanVar(value=False)
             ttk.Checkbutton(options_frame, text="Normalizar al máximo (0 a 1)", variable=self.lumi_normalize).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
             
-            smoothing_label = ttk.Label(options_frame, text="Método de Suavizado:", font=('Arial', 10, 'bold'))
+            smoothing_label = ttk.Label(options_frame, text="Suavizado", style='Seccion.TLabel')
             smoothing_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 5))
             self.smoothing_method = tk.StringVar(value="none")
             ttk.Radiobutton(options_frame, text="Sin Suavizado", variable=self.smoothing_method, value="none", command=self._update_options_visibility).grid(row=2, column=0, sticky="w")
@@ -500,7 +689,7 @@ class MainAppWindow:
             self.sg_params_frame.grid(row=4, column=1, sticky="ew", pady=2)
 
         elif exp_type == 'uvvis':
-            options_frame = ttk.LabelFrame(self.options_container, text="Opciones de Corrección de Línea Base", padding=10)
+            options_frame = ttk.LabelFrame(self.options_container, text="Corrección de línea base", padding=10)
             options_frame.pack(fill="x")
             options_frame.columnconfigure(1, weight=1)
 
@@ -592,20 +781,49 @@ class MainAppWindow:
             messagebox.showinfo("Sin Selección", "Ningún espectro está seleccionado para procesar.")
             return
 
-        self.status_var.set(f"Aplicando procesamiento a {len(selected_filenames)} espectros...")
-        self.root.update_idletasks()
-        
-        for spectrum in self.loaded_spectra:
-            if spectrum['filename'] in selected_filenames:
-                spectrum['processed_dataframe'] = data_processor.process_spectrum(spectrum['dataframe'], processing_steps)
-                self.root.update_idletasks()
+        from . import data_processor
 
-        self.plotter.plot_spectra(self.loaded_spectra, use_processed=True)
-        self.current_plot_uses_processed = True
-        self._update_full_plot_visibility()
-        self._refresh_data_table()
-        self.status_var.set("Procesamiento aplicado con éxito.")
-        self.processing_applied = True
+        objetivo = [s for s in self.loaded_spectra if s['filename'] in selected_filenames]
+        con_ediciones = [s['filename'] for s in objetivo if s.get('ediciones')]
+        if con_ediciones and not messagebox.askyesno(
+                "Ediciones manuales",
+                "Estos espectros tienen valores editados a mano que se perderán al volver a procesar "
+                "(el procesado parte siempre de los datos crudos):\n\n" + "\n".join(con_ediciones)
+                + "\n\n¿Continuar?", icon='warning'):
+            return
+
+        self.status_var.set(f"Aplicando procesamiento a {len(objetivo)} espectros...")
+        self.root.update_idletasks()
+
+        # Se calcula todo antes de tocar nada: si un espectro falla, los demás
+        # se procesan y el que falla se queda como estaba, avisando.
+        resultados, fallos = {}, []
+        for spectrum in objetivo:
+            try:
+                resultados[spectrum['filename']] = data_processor.process_spectrum(spectrum['dataframe'], processing_steps)
+            except Exception as e:
+                fallos.append(f"{spectrum['filename']}: {e}")
+        descripcion = data_processor.describir_procesado(processing_steps)
+        for spectrum in objetivo:
+            if spectrum['filename'] in resultados:
+                spectrum['processed_dataframe'] = resultados[spectrum['filename']]
+                spectrum['procesado'] = descripcion
+                spectrum['ediciones'] = []
+
+        if resultados:
+            self.plotter.plot_spectra(self.loaded_spectra, use_processed=True)
+            self.current_plot_uses_processed = True
+            self._update_full_plot_visibility()
+            self._refresh_data_table()
+            self.processing_applied = True
+        if fallos:
+            self.status_var.set(f"Procesados {len(resultados)} de {len(objetivo)} espectros; {len(fallos)} sin procesar.")
+            messagebox.showwarning(
+                "Procesado incompleto",
+                "Estos espectros NO se han procesado y se quedan como estaban:\n\n" + "\n".join(fallos[:15])
+                + (f"\n... y {len(fallos) - 15} más" if len(fallos) > 15 else ""))
+        else:
+            self.status_var.set("Procesamiento aplicado con éxito.")
 
     def _on_export(self):
         if not self.loaded_spectra:
@@ -627,37 +845,97 @@ class MainAppWindow:
             filetypes=[("Archivos Excel", "*.xlsx"), ("Todos los archivos", "*.*")],
             initialfile="Resultados_Espectros"
         )
-        
+
         if not file_path:
             self.status_var.set("Exportación cancelada.")
             return False
 
-        base_path, _ = os.path.splitext(file_path)
-        excel_path = base_path + ".xlsx"
-        scidavis_tsv_path = base_path + "_SciDAVis.tsv"
+        decimal = self._preguntar_decimal_origin()
+        if decimal is None:
+            self.status_var.set("Exportación cancelada.")
+            return False
+
+        from . import data_exporter
+        rutas = data_exporter.rutas_de_salida(file_path)
+        rutas_entrada = sorted({s['ruta'] for s in self.loaded_spectra if s.get('ruta')})
+        existentes, coinciden = data_exporter.comprobar_salidas(list(rutas.values()), rutas_entrada)
+        if coinciden:
+            messagebox.showerror(
+                "Destino no permitido",
+                "Estos archivos de salida coinciden con archivos de medidas cargados y no se van a sobrescribir:\n\n"
+                + "\n".join(coinciden) + "\n\nElige otro nombre o carpeta.")
+            self.status_var.set("Exportación cancelada.")
+            return False
+        if existentes and not messagebox.askyesno(
+                "Archivos existentes",
+                "Ya existen estos archivos:\n\n" + "\n".join(os.path.basename(r) for r in existentes)
+                + "\n\n¿Quieres sobrescribirlos?", icon='warning'):
+            self.status_var.set("Exportación cancelada.")
+            return False
 
         try:
             self.status_var.set(f"Exportando {len(spectra_to_export)} espectros a Excel...")
             self.root.update_idletasks()
-            data_exporter.export_to_excel(spectra_to_export, excel_path)
+            data_exporter.export_to_excel(spectra_to_export, rutas['excel'], sobrescribir=bool(existentes),
+                                          rutas_entrada=rutas_entrada)
 
-            self.status_var.set(f"Generando archivo de datos para SciDAVis...")
+            self.status_var.set("Generando archivo para Origin...")
             self.root.update_idletasks()
-            data_exporter.export_to_scidavis(spectra_to_export, scidavis_tsv_path)
+            x_compartida = data_exporter.export_to_origin(
+                spectra_to_export, rutas['origin'], decimal=decimal,
+                sobrescribir=bool(existentes), rutas_entrada=rutas_entrada)
 
             self.status_var.set("¡Exportación completada con éxito!")
-            messagebox.showinfo("Éxito", 
-                                f"Los {len(spectra_to_export)} espectros seleccionados se han guardado en:\n\n"
-                                f"• {os.path.basename(excel_path)}\n"
-                                f"• {os.path.basename(scidavis_tsv_path)}")
-            
-            self.processing_applied = False 
-            return True 
-        
+            estructura = ("una columna X común y una Y por espectro" if x_compartida else
+                          "pares de columnas X Y por espectro (las rejillas X no coinciden; no se ha interpolado)")
+            messagebox.showinfo(
+                "Éxito",
+                f"Los {len(spectra_to_export)} espectros seleccionados se han guardado en:\n\n"
+                f"• {os.path.basename(rutas['excel'])}\n"
+                f"• {os.path.basename(rutas['origin'])} ({estructura}; decimal '{decimal}')\n\n"
+                "En Origin: las filas 1, 2 y 3 son nombre largo, unidades y comentarios. "
+                "Si Origin no las reconoce solo, indícalo en las opciones de importación ASCII"
+                + ("." if x_compartida else " y pon la designación de columnas en (XY)."))
+
+            self.processing_applied = False
+            return True
+
         except Exception as e:
             self.status_var.set("Error durante la exportación.")
             self.show_error(e)
             return False
+
+    def _preguntar_decimal_origin(self):
+        """Pregunta el separador decimal del archivo para Origin. None si se cancela."""
+        ventana = tk.Toplevel(self.root)
+        ventana.title("Exportar para Origin")
+        ventana.transient(self.root)
+        ventana.resizable(False, False)
+        eleccion = tk.StringVar(value=getattr(self, 'decimal_origin', ','))
+        resultado = {'valor': None}
+        marco = ttk.Frame(ventana, padding=15)
+        marco.pack(fill="both", expand=True)
+        ttk.Label(marco, text="Separador decimal en el archivo para Origin:").pack(anchor="w", pady=(0, 8))
+        ttk.Radiobutton(marco, text="Coma (1,5): Windows configurado en español", variable=eleccion, value=',').pack(anchor="w")
+        ttk.Radiobutton(marco, text="Punto (1.5): Windows en inglés u Origin configurado con punto", variable=eleccion, value='.').pack(anchor="w")
+        ttk.Label(marco, text="Origin usa por defecto el separador de la configuración regional de Windows.",
+                  style='Suave.TLabel').pack(anchor="w", pady=(8, 10))
+        botones = ttk.Frame(marco)
+        botones.pack(fill="x")
+
+        def aceptar():
+            resultado['valor'] = eleccion.get()
+            ventana.destroy()
+
+        ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="right", padx=4)
+        ttk.Button(botones, text="Aceptar", command=aceptar).pack(side="right")
+        ventana.bind('<Return>', lambda _e: aceptar())
+        ventana.bind('<Escape>', lambda _e: ventana.destroy())
+        ventana.grab_set()
+        self.root.wait_window(ventana)
+        if resultado['valor'] is not None:
+            self.decimal_origin = resultado['valor']
+        return resultado['valor']
 
     def show_error(self, *args):
         err = traceback.format_exc()
@@ -670,6 +948,7 @@ class MainAppWindow:
         file_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.menu_bar.add_cascade(label="Archivo", menu=file_menu)
         file_menu.add_command(label="Cargar Nueva Carpeta", command=self._return_to_load_view)
+        file_menu.add_command(label="Ver avisos de lectura", command=self._mostrar_informe_lectura)
         file_menu.add_separator()
         file_menu.add_command(label="Salir", command=self.root.quit)
 
@@ -684,9 +963,7 @@ class MainAppWindow:
 
         self.loaded_spectra.clear()
         if self.plotter:
-            self.plotter.ax.clear()
-            self.plotter.ax.grid(True, linestyle='--', alpha=0.6)
-            self.plotter.canvas.draw()
+            self.plotter.limpiar()
         if hasattr(self, 'scrollable_frame'):
             for widget in self.scrollable_frame.winfo_children():
                 widget.destroy()
@@ -710,6 +987,8 @@ class MainAppWindow:
     def _on_reset_processing(self):
         for spec in self.loaded_spectra:
             spec['processed_dataframe'] = None
+            spec['procesado'] = ''
+            spec['ediciones'] = []
         
         self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
         self.current_plot_uses_processed = False

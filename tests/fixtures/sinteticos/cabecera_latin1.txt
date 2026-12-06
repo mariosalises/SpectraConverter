@@ -1,0 +1,6 @@
+Temperatura: 25 °C
+Operador: Muñoz
+Rendija = 5 µm
+400 0.1
+401 0.2
+402 0.3

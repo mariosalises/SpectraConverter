@@ -100,14 +100,17 @@ class SplashScreen(tk.Toplevel):
             screen_width = self.winfo_screenwidth()
             screen_height = self.winfo_screenheight()
             image_width, image_height = pil_image.size
-            max_allowed_width = int(screen_width * 0.7)
-            max_allowed_height = int(screen_height * 0.7)
+            # Tamaño moderado: una imagen enorme tarda en convertirse y retrasa el arranque.
+            max_allowed_width = min(int(screen_width * 0.45), 640)
+            max_allowed_height = min(int(screen_height * 0.45), 430)
             scale_factor = min(max_allowed_width / image_width, max_allowed_height / image_height)
 
             if scale_factor < 1.0:
                 self.width = int(image_width * scale_factor)
                 self.height = int(image_height * scale_factor)
-                pil_image = pil_image.resize((self.width, self.height), Image.Resampling.LANCZOS)
+                pil_image.draft('RGBA', (self.width, self.height))
+                pil_image = pil_image.resize((self.width, self.height), Image.Resampling.BILINEAR,
+                                             reducing_gap=2.0)
             else:
                 self.width = image_width
                 self.height = image_height
@@ -140,18 +143,21 @@ def main():
     splash.update()
 
     def launch_main_app():
-        splash.destroy()
-        # Carga diferida: evita pagar el coste de Matplotlib/UI antes del splash.
-        from src.ui import MainAppWindow
+        # La ventana principal se construye mientras se ve el splash; no hay
+        # ninguna espera artificial. Lo pesado (pandas, matplotlib, scipy) no
+        # se importa aquí: se precarga en segundo plano con la ventana ya abierta.
+        from src.ui import MainAppWindow, precargar_modulos_pesados
 
         MainAppWindow(root)
+        splash.destroy()
         root.deiconify()
+        root.after(200, precargar_modulos_pesados)
 
         if getattr(sys, 'frozen', False):
             # Se retrasa para priorizar una apertura inmediata de la interfaz.
             root.after(1500, lambda: check_for_updates_async(root))
 
-    root.after(700, launch_main_app)
+    root.after(1, launch_main_app)
     root.mainloop()
 
 
