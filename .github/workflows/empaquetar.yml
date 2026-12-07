@@ -21,6 +21,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # Si algo se cuelga, que no gaste horas de minutos de GitHub (los de
+    # macOS cuentan diez veces en los repositorios privados).
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -33,8 +36,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      # Los tests solo en Windows: en las máquinas macOS de GitHub los de la
+      # interfaz se quedaron colgados (versión 4.1.0). En Mac
+      # se pasan en local antes de cada versión.
       - name: Tests
-        run: python -m pytest tests/ -q -p no:warnings
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: python -m pytest tests/ -q -p no:warnings -o faulthandler_timeout=120
 
       - name: Empaquetar
         run: python empaquetar.py
