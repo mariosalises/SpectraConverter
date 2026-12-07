@@ -2,12 +2,12 @@
  "signatures": [
   {
    "keyid": "713d9583866d840a9a18bc04bc76a0fb6da560ef1c796c3f21f303775c6d925a",
-   "sig": "2f027fab32ff11ab1743b6575b9e89d226c3dae16dcaaf41f57608803e11fe0f1eeffdf0e00dd483a2af4933deb1e86b3b2fa4cc46c2c147d9cf238a8809a706"
+   "sig": "adb9d0a609fe5b395567341a8458eb69c7a8b86027624a9f3b7dc65c0d6f1ed7b31d196e696230bceee13ff49143c2f01b53f2793b6c76e8215e1a3ae1daab0a"
   }
  ],
  "signed": {
   "_type": "targets",
-  "expires": "2026-12-13T17:53:56Z",
+  "expires": "2027-12-07T16:06:59Z",
   "spec_version": "1.0.31",
   "targets": {
    "SpectraConverter-4.0.1.tar.gz": {
@@ -21,8 +21,32 @@
      "sha256": "f8343e75793c28a80f7f3d64fdf88da7f9ac36bcbe1be9406d7ab9b14f49a3cd"
     },
     "length": 97052547
+   },
+   "SpectraConverter-macos-4.1.0.tar.gz": {
+    "custom": {
+     "tufup": {
+      "required": false
+     },
+     "user": null
+    },
+    "hashes": {
+     "sha256": "d82ad86277d499d294081fe114631a936be9016f38032786350056f7d7091a2d"
+    },
+    "length": 76335442
+   },
+   "SpectraConverter-windows-4.1.0.tar.gz": {
+    "custom": {
+     "tufup": {
+      "required": false
+     },
+     "user": null
+    },
+    "hashes": {
+     "sha256": "28be0c62db5e9f0fe531527a9cf4ff7e08a5913e8f394479da9c440ae8072e8b"
+    },
+    "length": 103194710
    }
   },
-  "version": 2
+  "version": 3
  }
 }

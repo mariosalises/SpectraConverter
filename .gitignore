@@ -35,3 +35,5 @@ keystore/
 
 # Archivos de las releases que prepara publicar.py
 publicacion/
+# Paquetes firmados: van en las releases, no en el repositorio
+repo/targets/SpectraConverter-*-*.tar.gz
