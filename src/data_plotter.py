@@ -11,10 +11,15 @@ import os
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 
-from .tema import estilo_grafica
+from .tema import FUENTES_GRAFICA, estilo_grafica
+
+matplotlib.rcParams['font.family'] = 'sans-serif'
+matplotlib.rcParams['font.sans-serif'] = FUENTES_GRAFICA + list(matplotlib.rcParams['font.sans-serif'])
+matplotlib.rcParams['axes.unicode_minus'] = True
 
 _ZOOM_RUEDA = 1.2   # factor por cada paso de la rueda
 
@@ -23,6 +28,11 @@ def _etiqueta_comun(columnas, por_defecto):
     """Etiqueta de eje: la de las columnas si todas coinciden; si no, genérica."""
     etiquetas = {c.etiqueta for c in columnas if c is not None}
     return etiquetas.pop() if len(etiquetas) == 1 else por_defecto
+
+
+def _literal(texto):
+    """Nombres de archivo y columna tal cual: 'pico $x^2$' no es una fórmula."""
+    return str(texto).replace('$', r'\$')
 
 
 def _formato(v):
@@ -66,6 +76,8 @@ class SpectraPlotter:
                    command=self.guardar_imagen).pack(side=tk.LEFT, padx=(8, 0))
         self._marcar('leyenda', True)
 
+        self.vista = tk.StringVar(value="")
+        ttk.Label(barra, textvariable=self.vista, style='Paso.TLabel').pack(side=tk.LEFT, padx=(14, 0))
         self.coordenadas = tk.StringVar(value="")
         ttk.Label(barra, textvariable=self.coordenadas, style='Suave.TLabel', width=30,
                   anchor='e').pack(side=tk.RIGHT)
@@ -111,6 +123,7 @@ class SpectraPlotter:
         for linea in self._lineas_anclas:
             linea.set_visible(False)
         self.ax.relim(visible_only=True)
+        self.ax.margins(x=0, y=0.05)
         for linea in self._lineas_anclas:
             linea.set_visible(True)
         self.ax.autoscale(enable=True)
@@ -238,20 +251,24 @@ class SpectraPlotter:
         """Dibuja los espectros (crudos o procesados)."""
         self.ax.clear()
         self.plotted_lines.clear()
+        estilo_grafica(self.ax, self.fig)   # antes de dibujar: fija la serie de colores
 
         x_label = _etiqueta_comun([s.get('x_col') for s in spectra_data], "X")
         y_label = _etiqueta_comun([s.get('y_col') for s in spectra_data], "Y")
-        y_label += " (procesado)" if use_processed else " (crudo)"
+        # Crudo/procesado se indica en la barra, no en el eje: así no acaba en la imagen guardada.
+        self.vista.set("Datos procesados" if use_processed else "Datos crudos")
 
         for spectrum in spectra_data:
             filename = spectrum['filename']
             usa_procesado = use_processed and spectrum['processed_dataframe'] is not None
             df_to_plot = spectrum['processed_dataframe'] if usa_procesado else spectrum['dataframe']
-            line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=filename, linewidth=1.4)
+            line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=_literal(filename), linewidth=1.5)
             self.plotted_lines[filename] = line
 
-        self.ax.set_xlabel(x_label)
-        self.ax.set_ylabel(y_label)
+        self.ax.set_xlabel(_literal(x_label))
+        self.ax.set_ylabel(_literal(y_label))
+        self.ax.margins(x=0, y=0.05)    # el eje X abarca justo el espectro, como en Origin
+        self.ax.autoscale_view()
         estilo_grafica(self.ax, self.fig)
         self._leyenda()
         self._lineas_anclas = []
@@ -284,11 +301,15 @@ class SpectraPlotter:
                 leyenda.remove()
             return
         # Con muchos espectros la leyenda tapa la gráfica: se limita y se hace discreta.
-        self.ax.legend(handles=visibles[:15], fontsize=8, frameon=False,
-                       title=f"{len(visibles) - 15} más sin mostrar" if len(visibles) > 15 else None,
-                       title_fontsize=8)
+        # Leyenda con marco fino, como en Origin.
+        leyenda = self.ax.legend(handles=visibles[:15], fontsize=9, frameon=True, fancybox=False,
+                                 edgecolor='black', framealpha=1, borderpad=0.5, handlelength=2.2,
+                                 title=f"{len(visibles) - 15} más sin mostrar" if len(visibles) > 15 else None,
+                                 title_fontsize=8)
+        leyenda.get_frame().set_linewidth(0.8)
 
     def limpiar(self):
+        self.vista.set("")
         self.ax.clear()
         self.plotted_lines.clear()
         self._anclas, self._lineas_anclas = [], []

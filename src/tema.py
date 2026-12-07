@@ -156,17 +156,37 @@ def aplicar(root):
     return f
 
 
+# Serie de colores clásica de Origin (negro, rojo, azul, magenta, oliva, marino...).
+COLORES_SERIES = ['#000000', '#FF0000', '#0000FF', '#FF00FF', '#808000', '#000080',
+                  '#8000FF', '#800080', '#800000', '#008080', '#0080FF', '#FF8000',
+                  '#808080', '#008000', '#00C0C0']
+
+# Arial como en Origin; si no está, la sans-serif más parecida.
+FUENTES_GRAFICA = ['Arial', 'Helvetica', 'Liberation Sans', 'DejaVu Sans']
+
+
 def estilo_grafica(ax, fig):
-    """Aspecto limpio para las gráficas de matplotlib."""
-    c = COLORES
-    fig.set_facecolor(c['superficie'])
-    ax.set_facecolor(c['superficie'])
-    for lado in ('top', 'right'):
-        ax.spines[lado].set_visible(False)
-    for lado in ('left', 'bottom'):
-        ax.spines[lado].set_color(c['borde'])
-    ax.tick_params(colors=c['texto_suave'], labelsize=9)
-    ax.xaxis.label.set_color(c['texto'])
-    ax.yaxis.label.set_color(c['texto'])
-    ax.grid(True, color=c['rejilla'], linewidth=0.8)
-    ax.set_axisbelow(True)
+    """
+    Acabado de publicación, como el de Origin: marco negro cerrado, marcas
+    hacia fuera solo abajo y a la izquierda (con marcas menores), sin
+    rejilla, texto negro en Arial. Es también el aspecto de «Guardar imagen».
+    """
+    from matplotlib.ticker import AutoMinorLocator
+
+    fig.set_facecolor('white')
+    ax.set_facecolor('white')
+    ax.grid(False)
+    for lado in ('top', 'right', 'left', 'bottom'):
+        ax.spines[lado].set_visible(True)
+        ax.spines[lado].set_color('black')
+        ax.spines[lado].set_linewidth(1.0)
+    ax.tick_params(which='both', direction='out', colors='black', width=1.0,
+                   top=False, right=False, labelsize=10)
+    ax.tick_params(which='major', length=5)
+    ax.tick_params(which='minor', length=3)
+    ax.xaxis.set_minor_locator(AutoMinorLocator(2))
+    ax.yaxis.set_minor_locator(AutoMinorLocator(2))
+    for texto in (ax.xaxis.label, ax.yaxis.label):
+        texto.set_color('black')
+        texto.set_fontsize(11)
+    ax.set_prop_cycle(color=COLORES_SERIES)

@@ -209,7 +209,7 @@ def test_ui_doble_clic_no_anade_mas_que_la_del_primer_clic(app):
     pulsar(app, 455, doble=True)
     assert app.anclas_var.get() == ""
     x0, x1 = app.plotter.ax.get_xlim()
-    assert x0 < 200 and x1 > 800
+    assert x0 <= 200 and x1 >= 800     # vista completa (el eje X abarca justo los datos)
 
 
 def test_ui_elegir_con_zoom_activo_lo_apaga_y_zoom_posterior_bloquea_clics(app):
@@ -272,7 +272,7 @@ def test_ui_ajustar_no_cuenta_anclas(app):
     app.anclas_var.set("300; 700")
     app.plotter.ajustar_vista()
     x0, x1 = app.plotter.ax.get_xlim()
-    assert 150 < x0 < 200 and 800 < x1 < 850
+    assert x0 == 200 and x1 == 800     # encuadra los datos, no las anclas
 
 
 def test_ui_cambiar_de_metodo_apaga_el_modo_y_borra_las_lineas(app):
@@ -347,8 +347,8 @@ def test_ui_ancla_pegada_al_extremo_no_se_sale_de_los_datos(app, tmp_path):
     app.baseline_method.set('anclas')
     app._update_options_visibility()
     app._alternar_elegir_anclas()
-    pulsar(app, 190, 0.3)
-    pulsar(app, 810, 0.1)
+    pulsar(app, 205, 0.3)     # dentro de los ejes (el eje X abarca justo los datos); se pega a 200.00000000000003
+    pulsar(app, 795, 0.1)
     app._on_apply_processing()
     assert not avisos(app)
     assert app.loaded_spectra[0]['processed_dataframe'] is not None
