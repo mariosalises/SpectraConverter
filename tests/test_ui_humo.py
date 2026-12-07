@@ -161,3 +161,24 @@ def test_anclas_elegidas_en_la_grafica(app, tmp_path):
     assert 'anclaje' in app.loaded_spectra[0]['procesado']
     app._show_processing_options('lumi')
     assert p._al_elegir_ancla is None and p._lineas_anclas == []
+
+
+def test_titulos_de_los_ejes_editables(app, tmp_path):
+    app.process_folder(str(copiar(tmp_path, 'td_fila_de_tiempos.txt')))
+    p = app.plotter
+    assert p.ax.get_xlabel() == 'Wavelength (nm)'
+    ventana = p.editar_ejes()
+    ventana.destroy()
+    p.cambiar_titulos('λ (nm)', 'ε (M$^{-1}$ cm$^{-1}$)')
+    assert p.ax.get_ylabel() == 'ε (M$^{-1}$ cm$^{-1}$)'
+    # Se mantienen al procesar y redibujar.
+    app._show_processing_options('uvvis')
+    app.baseline_method.set('min')
+    app._on_apply_processing()
+    assert (p.ax.get_xlabel(), p.ax.get_ylabel()) == ('λ (nm)', 'ε (M$^{-1}$ cm$^{-1}$)')
+    p.cambiar_titulos('', '')                      # vacío = el nombre del archivo
+    assert p.ax.get_xlabel() == 'Wavelength (nm)'
+    assert p.titulo_valido('a $x') and p.titulo_valido(r'$\frac{$') and not p.titulo_valido('precio \\$5')
+    p.cambiar_titulos('Otro', '')
+    p.limpiar()                                    # carpeta nueva: vuelven los del archivo
+    assert p.titulo_x is None

@@ -8,6 +8,7 @@ guardar) desde botones ttk con el tema de la aplicación.
 """
 
 import os
+import re
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -46,6 +47,10 @@ class SpectraPlotter:
         estilo_grafica(self.ax, self.fig)
         self.plotted_lines = {}
         self.mostrar_leyenda = True
+        # Títulos de los ejes escritos por el usuario (None = los del archivo).
+        self.titulo_x = None
+        self.titulo_y = None
+        self._titulos_auto = ("X", "Y")
         self._al_elegir_ancla = None    # función a la que se pasa la X pulsada (modo anclas)
         self._ultima_ancla_por_clic = None
         self._anclas = []
@@ -72,6 +77,8 @@ class SpectraPlotter:
                                takefocus=False)
             boton.pack(side=tk.LEFT, padx=(0, 4))
             self._botones[clave] = boton
+        ttk.Button(barra, text="Ejes…", style='Herramienta.TButton', takefocus=False,
+                   command=self.editar_ejes).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(barra, text="Guardar imagen…", style='Herramienta.TButton', takefocus=False,
                    command=self.guardar_imagen).pack(side=tk.LEFT, padx=(8, 0))
         self._marcar('leyenda', True)
@@ -265,8 +272,8 @@ class SpectraPlotter:
             line, = self.ax.plot(df_to_plot['x'], df_to_plot['y'], label=_literal(filename), linewidth=1.5)
             self.plotted_lines[filename] = line
 
-        self.ax.set_xlabel(_literal(x_label))
-        self.ax.set_ylabel(_literal(y_label))
+        self._titulos_auto = (x_label, y_label)
+        self._poner_titulos()
         self.ax.margins(x=0, y=0.05)    # el eje X abarca justo el espectro, como en Origin
         self.ax.autoscale_view()
         estilo_grafica(self.ax, self.fig)
@@ -308,8 +315,99 @@ class SpectraPlotter:
                                  title_fontsize=8)
         leyenda.get_frame().set_linewidth(0.8)
 
+    # ------------------------------------------------------------ Títulos de los ejes
+
+    def _poner_titulos(self):
+        """Títulos del usuario (admiten $...$ para fórmulas) o, si no hay, los del archivo, tal cual."""
+        auto_x, auto_y = self._titulos_auto
+        self.ax.set_xlabel(self.titulo_x if self.titulo_x is not None else _literal(auto_x))
+        self.ax.set_ylabel(self.titulo_y if self.titulo_y is not None else _literal(auto_y))
+
+    @staticmethod
+    def titulo_valido(texto):
+        """None si matplotlib puede dibujarlo; si no, el motivo (p. ej. un $ sin cerrar)."""
+        from matplotlib.mathtext import MathTextParser
+        if texto.count('$') - texto.count(r'\$') == 0:
+            return None
+        partes = re.split(r'(?<!\\)\$', texto)
+        if len(partes) % 2 == 0:
+            return "hay un «$» sin cerrar"
+        parser = MathTextParser('path')
+        for formula in partes[1::2]:
+            try:
+                parser.parse(f"${formula}$")
+            except Exception:   # ValueError; RecursionError con fórmulas anidadas sin fin
+                return f"la fórmula «${formula}$» no es válida"
+        return None
+
+    def cambiar_titulos(self, titulo_x, titulo_y):
+        """Texto vacío = volver al título del archivo."""
+        self.titulo_x = titulo_x.strip() or None
+        self.titulo_y = titulo_y.strip() or None
+        self._poner_titulos()
+        try:
+            self.fig.tight_layout()
+        except Exception:
+            pass
+        self.canvas.draw_idle()
+
+    def editar_ejes(self):
+        ventana = tk.Toplevel(self.canvas.get_tk_widget())
+        ventana.title("Títulos de los ejes")
+        ventana.transient(self.canvas.get_tk_widget().winfo_toplevel())
+        ventana.resizable(False, False)
+        marco = ttk.Frame(ventana, padding=16)
+        marco.pack(fill="both", expand=True)
+        auto_x, auto_y = self._titulos_auto
+        vx = tk.StringVar(value=self.titulo_x if self.titulo_x is not None else auto_x)
+        vy = tk.StringVar(value=self.titulo_y if self.titulo_y is not None else auto_y)
+        for fila, (texto, var) in enumerate((("Eje X", vx), ("Eje Y", vy))):
+            ttk.Label(marco, text=texto).grid(row=fila, column=0, sticky="w", pady=4, padx=(0, 10))
+            entrada = ttk.Entry(marco, textvariable=var, width=42)
+            entrada.grid(row=fila, column=1, sticky="ew", pady=4)
+            if fila == 0:
+                entrada.focus_set()
+        ttk.Label(marco, text="Para subíndices y superíndices usa $...$, por ejemplo: "
+                              "ε (M$^{-1}$ cm$^{-1}$) o λ$_{exc}$ (nm). "
+                              "Déjalo vacío para volver al nombre del archivo.",
+                  style='Suave.TLabel', wraplength=380).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 12))
+        botones = ttk.Frame(marco)
+        botones.grid(row=3, column=0, columnspan=2, sticky="e")
+
+        def aceptar(_e=None):
+            # Sin cambios respecto al automático: se sigue el nombre del archivo.
+            x = '' if vx.get() == auto_x else vx.get()
+            y = '' if vy.get() == auto_y else vy.get()
+            for nombre, valor in (("X", x), ("Y", y)):
+                motivo = self.titulo_valido(valor)
+                if motivo:
+                    messagebox.showwarning("Título no válido", f"Título del eje {nombre}: {motivo}.", parent=ventana)
+                    return
+            self.cambiar_titulos(x, y)
+            ventana.destroy()
+
+        def restaurar():
+            vx.set(auto_x)
+            vy.set(auto_y)
+
+        ttk.Button(botones, text="Restaurar", command=restaurar).pack(side="left", padx=(0, 12))
+        ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="left", padx=(0, 4))
+        ttk.Button(botones, text="Aceptar", style='Acento.TButton', command=aceptar).pack(side="left")
+        def intro(evento):
+            # Con el foco en un botón, Intro pulsa ese botón (Cancelar no debe aceptar).
+            if isinstance(evento.widget, ttk.Button):
+                evento.widget.invoke()
+            else:
+                aceptar()
+
+        ventana.bind('<Return>', intro)
+        ventana.bind('<Escape>', lambda _e: ventana.destroy())
+        ventana.grab_set()
+        return ventana
+
     def limpiar(self):
         self.vista.set("")
+        self.titulo_x = self.titulo_y = None
         self.ax.clear()
         self.plotted_lines.clear()
         self._anclas, self._lineas_anclas = [], []

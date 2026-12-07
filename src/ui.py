@@ -1190,6 +1190,7 @@ class MainAppWindow:
                         command=lambda: self.plotter and self.plotter.ajustar_vista())
         ver.add_command(label="Mostrar u ocultar leyenda", accelerator=f"{tecla}+L",
                         command=lambda: self.plotter and self.plotter.alternar_leyenda())
+        ver.add_command(label="Títulos de los ejes…", command=lambda: self.plotter and self.plotter.editar_ejes())
 
         if mac:
             # Tk rellena el menú Ventana (minimizar, zoom...) y añade la búsqueda en Ayuda.
@@ -1203,7 +1204,8 @@ class MainAppWindow:
 
         # Entradas que solo tienen sentido con espectros cargados.
         self._menus_procesado = [(archivo, "Exportar…"), (archivo, "Ver avisos de lectura")] + [
-            (ver, e) for e in ("Gráfico", "Tabla de datos", "Ajustar vista", "Mostrar u ocultar leyenda")]
+            (ver, e) for e in ("Gráfico", "Tabla de datos", "Ajustar vista", "Mostrar u ocultar leyenda",
+                               "Títulos de los ejes…")]
 
         atajos = {'o': self._abrir_carpeta, 'e': self._on_export, '1': lambda: self._ir_a_pestana(0),
                   '2': lambda: self._ir_a_pestana(1), '0': lambda: self.plotter and self.plotter.ajustar_vista(),
