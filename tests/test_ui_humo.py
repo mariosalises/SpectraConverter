@@ -103,3 +103,82 @@ def test_no_exporta_encima_de_una_medida(app, tmp_path, monkeypatch):
     assert app._on_export() is False
     assert medida.read_bytes() == contenido
     assert any(m[0] == 'showerror' for m in app.mensajes)
+
+
+def test_barra_de_la_grafica_y_menus(app, tmp_path):
+    """Barra propia de la gráfica (zoom, mover, rueda, ajustar, leyenda) y menús."""
+    app.process_folder(str(copiar(tmp_path, 'td_fila_de_tiempos.txt')))
+    app.root.update()
+    p = app.plotter
+    p._modo('zoom')
+    assert p._modo_actual() == 'zoom'
+    p._modo('mover')     # excluyentes
+    assert p._modo_actual() == 'mover'
+    assert p._botones['zoom'].cget('style') == 'Herramienta.TButton'
+    p._modo('mover')
+    assert p._modo_actual() is None
+
+    inicial = p.ax.get_xlim()
+
+    class Evento:
+        inaxes, button = p.ax, 'up'
+        xdata, ydata = sum(inicial) / 2, sum(p.ax.get_ylim()) / 2
+    p._al_girar_rueda(Evento)
+    assert p.ax.get_xlim()[1] - p.ax.get_xlim()[0] < inicial[1] - inicial[0]
+    p.ajustar_vista()
+    assert p.ax.get_xlim() == pytest.approx(inicial)
+
+    p.alternar_leyenda()
+    assert p.ax.get_legend() is None
+    p.alternar_leyenda()
+    assert p.ax.get_legend() is not None
+
+    menu, etiqueta = app._menus_procesado[0]
+    assert menu.entrycget(etiqueta, 'state') == 'normal'
+    app._ir_a_pestana(1)
+    assert app.view_notebook.index('current') == 1
+    app.show_load_view()
+    assert menu.entrycget(etiqueta, 'state') == 'disabled'
+
+
+def test_anclas_elegidas_en_la_grafica(app, tmp_path):
+    app.process_folder(str(copiar(tmp_path, 'td_fila_de_tiempos.txt')))
+    app._show_processing_options('uvvis')
+    app.baseline_method.set('anclas')
+    app._update_options_visibility()
+    p = app.plotter
+    app._alternar_elegir_anclas()
+
+    class Clic:
+        inaxes, ydata, dblclick = p.ax, 0.2, False
+
+    for x, boton in ((400.3, 1), (401.2, 1), (402.2, 1), (401.9, 3)):
+        Clic.xdata, Clic.button = x, boton
+        p._al_pulsar(Clic)
+    assert app.anclas_var.get() == '400; 401'      # pegadas a X medidas; el clic derecho quita la cercana
+    assert len(p._lineas_anclas) == 2
+    app._on_apply_processing()
+    assert 'anclaje' in app.loaded_spectra[0]['procesado']
+    app._show_processing_options('lumi')
+    assert p._al_elegir_ancla is None and p._lineas_anclas == []
+
+
+def test_titulos_de_los_ejes_editables(app, tmp_path):
+    app.process_folder(str(copiar(tmp_path, 'td_fila_de_tiempos.txt')))
+    p = app.plotter
+    assert p.ax.get_xlabel() == 'Wavelength (nm)'
+    ventana = p.editar_ejes()
+    ventana.destroy()
+    p.cambiar_titulos('λ (nm)', 'ε (M$^{-1}$ cm$^{-1}$)')
+    assert p.ax.get_ylabel() == 'ε (M$^{-1}$ cm$^{-1}$)'
+    # Se mantienen al procesar y redibujar.
+    app._show_processing_options('uvvis')
+    app.baseline_method.set('min')
+    app._on_apply_processing()
+    assert (p.ax.get_xlabel(), p.ax.get_ylabel()) == ('λ (nm)', 'ε (M$^{-1}$ cm$^{-1}$)')
+    p.cambiar_titulos('', '')                      # vacío = el nombre del archivo
+    assert p.ax.get_xlabel() == 'Wavelength (nm)'
+    assert p.titulo_valido('a $x') and p.titulo_valido(r'$\frac{$') and not p.titulo_valido('precio \\$5')
+    p.cambiar_titulos('Otro', '')
+    p.limpiar()                                    # carpeta nueva: vuelven los del archivo
+    assert p.titulo_x is None
