@@ -139,3 +139,25 @@ def test_barra_de_la_grafica_y_menus(app, tmp_path):
     assert app.view_notebook.index('current') == 1
     app.show_load_view()
     assert menu.entrycget(etiqueta, 'state') == 'disabled'
+
+
+def test_anclas_elegidas_en_la_grafica(app, tmp_path):
+    app.process_folder(str(copiar(tmp_path, 'td_fila_de_tiempos.txt')))
+    app._show_processing_options('uvvis')
+    app.baseline_method.set('anclas')
+    app._update_options_visibility()
+    p = app.plotter
+    app._alternar_elegir_anclas()
+
+    class Clic:
+        inaxes, ydata, dblclick = p.ax, 0.2, False
+
+    for x, boton in ((400.3, 1), (401.2, 1), (402.2, 1), (401.9, 3)):
+        Clic.xdata, Clic.button = x, boton
+        p._al_pulsar(Clic)
+    assert app.anclas_var.get() == '400; 401'      # pegadas a X medidas; el clic derecho quita la cercana
+    assert len(p._lineas_anclas) == 2
+    app._on_apply_processing()
+    assert 'anclaje' in app.loaded_spectra[0]['procesado']
+    app._show_processing_options('lumi')
+    assert p._al_elegir_ancla is None and p._lineas_anclas == []

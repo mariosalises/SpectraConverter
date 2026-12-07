@@ -6,7 +6,8 @@ Reglas que se cumplen aquí:
 - No se inventa ningún dato: no se interpola, no se extrapola y no se
   rellena con ceros. Si los espectros tienen rejillas X distintas, cada uno
   lleva su propia columna X y las celdas que sobran quedan vacías.
-- Los valores se escriben con precisión completa.
+- Los valores no se redondean: en Origin, exactos (repr); en Excel, con las
+  16 cifras significativas que escribe openpyxl (Excel trabaja con 15).
 - Nunca se sobrescribe un archivo existente salvo que se pida explícitamente
   (sobrescribir=True), y nunca se escribe sobre un archivo de entrada.
 """
@@ -103,6 +104,26 @@ def _df_exportado(spec):
     return spec['processed_dataframe'] if spec.get('processed_dataframe') is not None else spec['dataframe']
 
 
+def normalizado(spec):
+    """
+    (valores y / máximo, máximo) de los datos exportados, o (None, motivo) si
+    no se puede: sin máximo positivo no hay normalización que tenga sentido.
+    """
+    y = _df_exportado(spec)['y']
+    maximo = float(y.max()) if len(y) else float('nan')
+    if not (math.isfinite(maximo) and maximo > 0):
+        return None, f"no se puede normalizar: el máximo es {maximo:g}"
+    valores = (y / maximo).tolist()
+    if any(v != 0 and abs(v) < 2.2250738585072014e-308 for v in valores):
+        return None, "no se puede normalizar: salen valores demasiado pequeños para guardarlos"
+    return valores, maximo
+
+
+def no_normalizables(spectra_data):
+    """[(nombre, motivo)] de los espectros que no se pueden normalizar."""
+    return [(s['filename'], m) for s in spectra_data for v, m in [normalizado(s)] if v is None]
+
+
 def _estado(spec):
     """Texto con lo que se ha hecho a los datos exportados de este espectro."""
     partes = []
@@ -139,17 +160,21 @@ def _etiqueta_comun(columnas, por_defecto):
 # Excel
 # --------------------------------------------------------------------------
 
-def _escribir_bloques(ws, spectra_data, usar_procesado):
-    """Cada espectro en dos columnas: fila 1 nombre, 2 estado, 3 cabeceras, 4+ datos."""
+def _escribir_bloques(ws, spectra_data, usar_procesado, con_normalizado=False):
+    """
+    Cada espectro en dos columnas (tres con la normalizada): fila 1 nombre,
+    2 estado, 3 cabeceras, 4+ datos. Devuelve el paso entre bloques.
+    """
     negrita = Font(bold=True)
+    anchura = 3 if con_normalizado else 2
     for i, spec in enumerate(spectra_data):
-        col = i * 3 + 1
+        col = i * (anchura + 1) + 1
         df = _df_exportado(spec) if usar_procesado else spec['dataframe']
-        ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + 1)
+        ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + anchura - 1)
         celda = _poner(ws, 1, col, spec['filename'])
         celda.font = negrita
         celda.alignment = Alignment(horizontal='center')
-        ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 1)
+        ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + anchura - 1)
         estado = _estado(spec) if usar_procesado else "Datos crudos (tal como se leyeron)"
         _poner(ws, 2, col, estado)
         _poner(ws, 3, col, _etiqueta(spec.get('x_col'), 'X')).font = negrita
@@ -157,6 +182,15 @@ def _escribir_bloques(ws, spectra_data, usar_procesado):
         for fila, (x, y) in enumerate(zip(df['x'].tolist(), df['y'].tolist()), start=4):
             _poner(ws, fila, col, x)
             _poner(ws, fila, col + 1, y)
+        if con_normalizado:
+            valores, maximo = normalizado(spec)
+            if valores is None:
+                _poner(ws, 3, col + 2, f"Normalizado: {maximo}").font = negrita
+            else:
+                _poner(ws, 3, col + 2, f"Normalizado (y / {maximo:.15g})").font = negrita
+                for fila, v in enumerate(valores, start=4):
+                    _poner(ws, fila, col + 2, v)
+    return anchura + 1
 
 
 def _hoja_lectura(ws, spectra_data):
@@ -211,8 +245,12 @@ def _hoja_lectura(ws, spectra_data):
     ws.column_dimensions['B'].width = 80
 
 
-def export_to_excel(spectra_data, output_path, sobrescribir=False, rutas_entrada=()):
-    """Exporta datos (procesados o crudos), datos crudos y origen/metadatos, con gráfica."""
+def export_to_excel(spectra_data, output_path, sobrescribir=False, rutas_entrada=(), con_normalizado=False):
+    """
+    Exporta datos (procesados o crudos), datos crudos y origen/metadatos, con
+    gráfica. Con con_normalizado, la hoja "Datos" lleva además una columna
+    y / máximo por espectro (vacía, con el motivo, si no se puede).
+    """
     if not spectra_data:
         raise ErrorExportacion("No hay espectros para exportar.")
     _comprobar_valores(spectra_data, para_excel=True)
@@ -221,7 +259,7 @@ def export_to_excel(spectra_data, output_path, sobrescribir=False, rutas_entrada
     wb = Workbook()
     ws = wb.active
     ws.title = "Datos"
-    _escribir_bloques(ws, spectra_data, usar_procesado=True)
+    paso = _escribir_bloques(ws, spectra_data, usar_procesado=True, con_normalizado=con_normalizado)
     _escribir_bloques(wb.create_sheet("Datos crudos"), spectra_data, usar_procesado=False)
     _hoja_lectura(wb.create_sheet("Lectura y metadatos"), spectra_data)
 
@@ -237,13 +275,13 @@ def export_to_excel(spectra_data, output_path, sobrescribir=False, rutas_entrada
         n = len(_df_exportado(spec))
         if n == 0:
             continue
-        col = i * 3 + 1
+        col = i * paso + 1
         x_ref = Reference(ws, min_col=col, min_row=4, max_row=3 + n)
         y_ref = Reference(ws, min_col=col + 1, min_row=4, max_row=3 + n)
         serie = Series(y_ref, x_ref, title=spec['filename'])
         serie.marker.symbol = 'none'
         chart.series.append(serie)
-    ws.add_chart(chart, ws.cell(row=4, column=len(spectra_data) * 3 + 1).coordinate)
+    ws.add_chart(chart, ws.cell(row=4, column=len(spectra_data) * paso + 1).coordinate)
 
     wb.save(output_path)
 
@@ -268,7 +306,8 @@ def _x_compartida(spectra_data):
     return all(np.array_equal(_df_exportado(s)['x'].to_numpy(), primera) for s in spectra_data[1:])
 
 
-def export_to_origin(spectra_data, output_path, decimal=',', sobrescribir=False, rutas_entrada=()):
+def export_to_origin(spectra_data, output_path, decimal=',', sobrescribir=False, rutas_entrada=(),
+                     con_normalizado=False):
     """
     Texto delimitado por tabuladores para importar en Origin.
 
@@ -276,7 +315,8 @@ def export_to_origin(spectra_data, output_path, decimal=',', sobrescribir=False,
       fila 1 = nombre largo, fila 2 = unidades, fila 3 = comentarios.
     Si todos los espectros tienen exactamente la misma X se escribe una sola
     columna X; si no, pares X Y por espectro. Las celdas sin dato quedan
-    vacías. Devuelve True si la X es compartida.
+    vacías. Con con_normalizado, cada Y va seguida de su columna y / máximo.
+    Devuelve True si la X es compartida.
     """
     if not spectra_data:
         raise ErrorExportacion("No hay espectros para exportar.")
@@ -298,6 +338,11 @@ def export_to_origin(spectra_data, output_path, decimal=',', sobrescribir=False,
             columnas.append((_nombre(spec.get('x_col'), 'X'), _unidad(spec.get('x_col')),
                              spec['filename'], df['x'].tolist()))
         columnas.append((spec['filename'], _unidad(spec.get('y_col')), comentario, df['y'].tolist()))
+        if con_normalizado:
+            valores, maximo = normalizado(spec)
+            columnas.append((f"{spec['filename']} · normalizado", '',
+                             f"y / {maximo:.15g}" if valores is not None else f"Sin datos: {maximo}",
+                             valores or []))
 
     n_filas = max(len(c[3]) for c in columnas)
     lineas = [

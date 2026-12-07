@@ -36,6 +36,10 @@ class SpectraPlotter:
         estilo_grafica(self.ax, self.fig)
         self.plotted_lines = {}
         self.mostrar_leyenda = True
+        self._al_elegir_ancla = None    # función a la que se pasa la X pulsada (modo anclas)
+        self._ultima_ancla_por_clic = None
+        self._anclas = []
+        self._lineas_anclas = []
 
         barra = ttk.Frame(parent_frame)
         barra.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
@@ -103,8 +107,12 @@ class SpectraPlotter:
         self._marcar('mover', actual == 'mover')
 
     def ajustar_vista(self):
-        """Encuadra los espectros visibles (no los ocultos)."""
+        """Encuadra los espectros visibles (no los ocultos ni las anclas)."""
+        for linea in self._lineas_anclas:
+            linea.set_visible(False)
         self.ax.relim(visible_only=True)
+        for linea in self._lineas_anclas:
+            linea.set_visible(True)
         self.ax.autoscale(enable=True)
         self.ax.autoscale_view()
         self.canvas.draw_idle()
@@ -169,8 +177,60 @@ class SpectraPlotter:
         self._zoom_en(evento.xdata, evento.ydata, factor)
 
     def _al_pulsar(self, evento):
-        if evento.dblclick and evento.inaxes is self.ax and self._modo_actual() is None:
+        if evento.inaxes is not self.ax or self._modo_actual() is not None:
+            return
+        if self._al_elegir_ancla is not None and evento.xdata is not None and evento.dblclick:
+            # El primer clic del doble clic ya añadió un ancla: se deshace y se ajusta la vista.
+            if evento.button == 1 and self._ultima_ancla_por_clic is not None:
+                self._al_elegir_ancla('deshacer', self._ultima_ancla_por_clic)
+                self._ultima_ancla_por_clic = None
             self.ajustar_vista()
+            return
+        if self._al_elegir_ancla is not None and evento.xdata is not None:
+            self._ultima_ancla_por_clic = None
+            if evento.button == 1:
+                x = self._x_medida_mas_cercana(evento.xdata)
+                if self._al_elegir_ancla('añadir', x):
+                    self._ultima_ancla_por_clic = x
+            elif evento.button == 3:
+                self._al_elegir_ancla('quitar', evento.xdata)
+            return
+        if evento.dblclick:
+            self.ajustar_vista()
+
+    # ------------------------------------------------------------ Anclas de línea base
+
+    def _x_medida_mas_cercana(self, x):
+        """Las anclas se colocan sobre una X medida (como el «snap» de Origin)."""
+        candidatas = [float(v) for l in self.plotted_lines.values() if l.get_visible() for v in l.get_xdata()]
+        return min(candidatas, key=lambda v: abs(v - x)) if candidatas else float(x)
+
+    def elegir_anclas(self, funcion):
+        """Activa (funcion) o desactiva (None) la elección de anclas con el ratón."""
+        self._al_elegir_ancla = funcion
+        if funcion is not None:
+            for modo in ('zoom', 'mover'):
+                if self._modo_actual() == modo:
+                    self._modo(modo)
+            self.ayuda.configure(text="Clic: añadir ancla  ·  clic derecho: quitar la más cercana")
+        else:
+            self.ayuda.configure(text="Rueda: zoom  ·  doble clic: ajustar")
+
+    def mostrar_anclas(self, xs):
+        """Dibuja las anclas como líneas verticales discontinuas."""
+        from .tema import COLORES
+        self._anclas = list(xs)
+        for linea in self._lineas_anclas:
+            try:
+                linea.remove()
+            except ValueError:
+                pass
+        # Sin reencuadrar: con axvline, escribir "7" camino de "700" cambiaría la vista.
+        self._lineas_anclas = [
+            self.ax.plot([x, x], [0, 1], transform=self.ax.get_xaxis_transform(), scalex=False, scaley=False,
+                         color=COLORES['acento'], linestyle='--', linewidth=1, alpha=0.8, zorder=0)[0]
+            for x in self._anclas]
+        self.canvas.draw_idle()
 
     # ------------------------------------------------------------ Dibujo
 
@@ -194,6 +254,9 @@ class SpectraPlotter:
         self.ax.set_ylabel(y_label)
         estilo_grafica(self.ax, self.fig)
         self._leyenda()
+        self._lineas_anclas = []
+        if self._anclas:
+            self.mostrar_anclas(self._anclas)
 
         try:
             self.fig.tight_layout()
@@ -228,5 +291,6 @@ class SpectraPlotter:
     def limpiar(self):
         self.ax.clear()
         self.plotted_lines.clear()
+        self._anclas, self._lineas_anclas = [], []
         estilo_grafica(self.ax, self.fig)
         self.canvas.draw()

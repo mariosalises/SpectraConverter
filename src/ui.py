@@ -5,6 +5,7 @@ from tkinter import ttk, filedialog, messagebox
 from tkinterdnd2 import DND_FILES
 import math
 import os
+import re
 import sys
 import traceback
 from .utils import EXTENSIONES_ADMITIDAS, imagen_reducida, resource_path
@@ -643,6 +644,7 @@ class MainAppWindow:
             for widget in self.options_container.winfo_children(): widget.destroy()
             self.current_exp_type = None
             self._marcar_experimento(None)
+            self._update_options_visibility()
             self.status_var.set("Selecciona un tipo de experimento.")
             return
 
@@ -693,30 +695,188 @@ class MainAppWindow:
         elif exp_type == 'uvvis':
             options_frame = ttk.LabelFrame(self.options_container, text="Corrección de línea base", padding=10)
             options_frame.pack(fill="x")
-            options_frame.columnconfigure(1, weight=1)
+            options_frame.columnconfigure(0, weight=1)
 
             self.baseline_method = tk.StringVar(value="none")
-            ttk.Radiobutton(options_frame, text="Sin Corrección", variable=self.baseline_method, value="none", command=self._update_options_visibility).grid(row=1, column=0, sticky="w")
-            ttk.Radiobutton(options_frame, text="Restar Mínimo", variable=self.baseline_method, value="min", command=self._update_options_visibility).grid(row=2, column=0, sticky="w")
-            ttk.Radiobutton(options_frame, text="airPLS Automático", variable=self.baseline_method, value="airpls", command=self._update_options_visibility).grid(row=3, column=0, sticky="w")
-            
-            # --- TU SOLUCIÓN PARA AIRPLS ---
-            self.airpls_params_frame = ttk.Frame(options_frame, style='TFrame')
-            for i in range(4):
-                self.airpls_params_frame.columnconfigure(i, weight=1)
-
-            ttk.Label(self.airpls_params_frame, text="Suavidad (λ):").grid(row=0, column=0, padx=(10, 5), sticky="w")
-            self.airpls_lam = tk.DoubleVar(value=1e7)
-            ttk.Entry(self.airpls_params_frame, textvariable=self.airpls_lam, width=10).grid(row=0, column=1, sticky="ew", padx=(0,10))
-
-            ttk.Label(self.airpls_params_frame, text="Asimetría (p):").grid(row=0, column=2, padx=(15, 5), sticky="w")
-            self.airpls_p = tk.DoubleVar(value=0.01)
-            ttk.Entry(self.airpls_params_frame, textvariable=self.airpls_p, width=10).grid(row=0, column=3, sticky="ew", padx=(0,10))
-            # --- FIN DE TU SOLUCIÓN ---
-            
-            self.airpls_params_frame.grid(row=3, column=1, sticky="ew", pady=2)
+            self.uv_params = {}
+            fila = 0
+            for valor, texto in (
+                    ("none", "Sin corrección"),
+                    ("primer_valor", "Restar el primer valor"),
+                    ("referencia", "Restar el valor de referencia"),
+                    ("dos_puntos", "Recta entre dos referencias"),
+                    ("anclas", "Puntos de anclaje"),
+                    ("min", "Restar el mínimo"),
+                    ("airpls", "airPLS automático")):
+                ttk.Radiobutton(options_frame, text=texto, variable=self.baseline_method, value=valor,
+                                command=self._update_options_visibility).grid(row=fila, column=0, sticky="w")
+                fila += 1
+                if valor in ('referencia', 'dos_puntos'):
+                    marco = ttk.Frame(options_frame)
+                    marco.grid(row=fila, column=0, sticky="w", padx=(24, 0), pady=(0, 4))
+                    v1, v2 = tk.StringVar(), tk.StringVar()
+                    campos = ttk.Frame(marco)
+                    campos.pack(anchor="w")
+                    ttk.Label(campos, text="x₁" if valor == 'dos_puntos' else "desde").pack(side="left")
+                    ttk.Entry(campos, textvariable=v1, width=8).pack(side="left", padx=(4, 10))
+                    ttk.Label(campos, text="x₂" if valor == 'dos_puntos' else "hasta").pack(side="left")
+                    ttk.Entry(campos, textvariable=v2, width=8).pack(side="left", padx=(4, 0))
+                    ayuda = ("Media de los puntos entre las dos; si son iguales, un solo punto."
+                             if valor == 'referencia' else
+                             "Recta que pasa por el espectro en x₁ y x₂ (elige zonas sin absorción).")
+                    ttk.Label(marco, text=ayuda, style='Suave.TLabel', wraplength=260).pack(anchor="w", pady=(2, 0))
+                    self.uv_params[valor] = (marco, v1, v2)
+                    fila += 1
+                if valor == 'anclas':
+                    self._crear_panel_anclas(options_frame, fila)
+                    fila += 1
+                if valor == 'airpls':
+                    self.airpls_params_frame = ttk.Frame(options_frame)
+                    self.airpls_params_frame.grid(row=fila, column=0, sticky="w", padx=(24, 0), pady=(0, 4))
+                    ttk.Label(self.airpls_params_frame, text="λ").pack(side="left")
+                    self.airpls_lam = tk.DoubleVar(value=1e7)
+                    ttk.Entry(self.airpls_params_frame, textvariable=self.airpls_lam, width=9).pack(
+                        side="left", padx=(4, 10))
+                    ttk.Label(self.airpls_params_frame, text="p").pack(side="left")
+                    self.airpls_p = tk.DoubleVar(value=0.01)
+                    ttk.Entry(self.airpls_params_frame, textvariable=self.airpls_p, width=7).pack(
+                        side="left", padx=(4, 0))
+                    fila += 1
 
         self._update_options_visibility()
+
+    # ------------------------------------------------------------ Puntos de anclaje
+
+    def _crear_panel_anclas(self, padre, fila):
+        marco = ttk.Frame(padre)
+        marco.grid(row=fila, column=0, sticky="ew", padx=(24, 0), pady=(0, 4))
+        self.anclas_var = tk.StringVar()
+        self.anclas_var.trace_add('write', lambda *_a: self._refrescar_anclas())
+        ttk.Entry(marco, textvariable=self.anclas_var).pack(fill="x")
+        ttk.Label(marco, text="Valores de X separados por espacios o «;» (la coma es el decimal). "
+                              "Repártelos por todo el espectro, en zonas sin absorción: con la spline, "
+                              "anclas muy juntas y otras muy lejos pueden hacer que la base ondule.",
+                  style='Suave.TLabel', wraplength=260).pack(anchor="w", pady=(2, 4))
+        fila_botones = ttk.Frame(marco)
+        fila_botones.pack(fill="x")
+        self.boton_elegir_anclas = ttk.Button(fila_botones, text="Elegir en la gráfica",
+                                              style='Herramienta.TButton', command=self._alternar_elegir_anclas)
+        self.boton_elegir_anclas.pack(side="left")
+        ttk.Button(fila_botones, text="Borrar", style='Herramienta.TButton',
+                   command=lambda: self.anclas_var.set("")).pack(side="left", padx=(4, 0))
+        self.anclas_modo = tk.StringVar(value="Rectas")
+        ttk.Combobox(fila_botones, textvariable=self.anclas_modo, values=("Rectas", "Spline"),
+                     state="readonly", width=8).pack(side="right")
+        ttk.Label(fila_botones, text="Unir con").pack(side="right", padx=(0, 4))
+        self.uv_params['anclas'] = (marco, self.anclas_var, None)
+
+    @staticmethod
+    def _numeros_anclas(texto):
+        """[(texto, valor o None)] de la lista escrita."""
+        trozos = [p for p in re.split(r'[;\s]+', texto.strip()) if p]
+        salida = []
+        for p in trozos:
+            try:
+                v = float(p.replace(',', '.'))
+                salida.append((p, v if math.isfinite(v) else None))
+            except ValueError:
+                salida.append((p, None))
+        return salida
+
+    def _anclas_validas(self):
+        return sorted({v for _p, v in self._numeros_anclas(self.anclas_var.get()) if v is not None})
+
+    def _refrescar_anclas(self):
+        if self.plotter and getattr(self, 'baseline_method', None) is not None \
+                and self.current_exp_type == 'uvvis' and self.baseline_method.get() == 'anclas':
+            self.plotter.mostrar_anclas(self._anclas_validas())
+
+    def _alternar_elegir_anclas(self):
+        if self.plotter._al_elegir_ancla is None:
+            self.view_notebook.select(0)
+            self.plotter.elegir_anclas(self._al_elegir_ancla)
+            self.boton_elegir_anclas.configure(text="Terminar", style='HerramientaActiva.TButton')
+            self.status_var.set("Haz clic en la gráfica para añadir anclas; clic derecho para quitar la más cercana.")
+        else:
+            self._apagar_eleccion_anclas()
+
+    def _apagar_eleccion_anclas(self):
+        if self.plotter:
+            self.plotter.elegir_anclas(None)
+        boton = getattr(self, 'boton_elegir_anclas', None)
+        if boton is not None and boton.winfo_exists():
+            boton.configure(text="Elegir en la gráfica", style='Herramienta.TButton')
+
+    @staticmethod
+    def _texto_x(v):
+        """X para el campo: exacta (repr) y con coma decimal, como se escribe a mano."""
+        texto = repr(float(v))
+        texto = texto[:-2] if texto.endswith('.0') else texto
+        return texto.replace('.', ',')
+
+    def _al_elegir_ancla(self, accion, x):
+        """Clic en la gráfica. Devuelve True si ha añadido un ancla."""
+        numeros = self._numeros_anclas(self.anclas_var.get())
+        malos = [p for p, v in numeros if v is None]
+        if malos:
+            # No se reescribe el campo: se perdería lo escrito.
+            messagebox.showwarning("Anclas no válidas",
+                                   "Corrige primero el texto de las anclas: " + ", ".join(malos))
+            return False
+        actuales = sorted({v for _p, v in numeros})
+        anadida = False
+        if accion == 'añadir':
+            if x not in actuales:
+                actuales.append(x)
+                anadida = True
+        elif accion == 'deshacer':
+            if x in actuales:
+                actuales.remove(x)
+        elif actuales:
+            actuales.remove(min(actuales, key=lambda a: abs(a - x)))
+        self.anclas_var.set("; ".join(self._texto_x(a) for a in sorted(actuales)))
+        return anadida
+
+    def _leer_anclas(self):
+        """Anclas escritas, validadas. None, avisando, si no valen."""
+        numeros = self._numeros_anclas(self.anclas_var.get())
+        malos = [p for p, v in numeros if v is None]
+        if malos:
+            messagebox.showwarning("Anclas no válidas", "No son números válidos: " + ", ".join(malos))
+            return None
+        # "700,800" sería 700,8: casi seguro eran dos anclas separadas con coma.
+        dudosos = [p for p, _v in numeros if re.fullmatch(r'[+-]?\d+,\d{3}', p)]
+        if dudosos:
+            messagebox.showwarning(
+                "¿Anclas separadas con coma?",
+                "La coma es el separador decimal: " + ", ".join(f"«{p}»" for p in dudosos)
+                + " se leería como un solo número con decimales.\n\n"
+                "Separa las anclas con espacios o con «;» (por ejemplo: 700; 800).")
+            return None
+        valores = sorted({v for _p, v in numeros})
+        if len(valores) < 2:
+            messagebox.showwarning("Faltan anclas",
+                                   "Pon al menos dos puntos de anclaje en zonas sin absorción "
+                                   "(escríbelos o elígelos en la gráfica).")
+            return None
+        return valores
+
+    def _leer_x(self, variable):
+        """Valor de X escrito en un campo (admite coma decimal). None, avisando, si no vale."""
+        texto = variable.get().strip()
+        if not texto:
+            messagebox.showwarning("Faltan referencias",
+                                   "Escribe los valores de X de referencia (por ejemplo, 700 y 800).")
+            return None
+        try:
+            valor = float(texto.replace(',', '.'))
+        except ValueError:
+            valor = None
+        if valor is None or not math.isfinite(valor):
+            messagebox.showwarning("Referencia no válida",
+                                   f"«{texto}» no es un número válido. Usa, por ejemplo, 700 o 700,5.")
+            return None
+        return valor
 
     def _update_options_visibility(self):
         is_lumi = hasattr(self, 'current_exp_type') and self.current_exp_type == 'lumi'
@@ -729,6 +889,21 @@ class MainAppWindow:
         if hasattr(self, 'sg_params_frame') and self.sg_params_frame.winfo_exists():
             if is_lumi and self.smoothing_method.get() == 'savgol': self.sg_params_frame.grid()
             else: self.sg_params_frame.grid_remove()
+
+        for valor, (marco, _v1, _v2) in getattr(self, 'uv_params', {}).items():
+            if marco.winfo_exists():
+                if is_uvvis and self.baseline_method.get() == valor:
+                    marco.grid()
+                else:
+                    marco.grid_remove()
+        anclas_activas = is_uvvis and getattr(self, 'baseline_method', None) is not None \
+            and 'anclas' in getattr(self, 'uv_params', {}) and self.baseline_method.get() == 'anclas'
+        if not anclas_activas:
+            self._apagar_eleccion_anclas()
+            if self.plotter:
+                self.plotter.mostrar_anclas([])
+        else:
+            self._refrescar_anclas()
 
         if hasattr(self, 'airpls_params_frame') and self.airpls_params_frame.winfo_exists():
             if is_uvvis and self.baseline_method.get() == 'airpls': self.airpls_params_frame.grid()
@@ -758,6 +933,22 @@ class MainAppWindow:
                 method = self.baseline_method.get()
                 if method != 'none':
                     processing_steps['method'] = method
+                    if method == 'anclas':
+                        anclas = self._leer_anclas()
+                        if anclas is None:
+                            return
+                        processing_steps['params'] = {
+                            'anclas': anclas, 'modo': 'spline' if self.anclas_modo.get() == "Spline" else 'lineal'}
+                    if method in ('referencia', 'dos_puntos'):
+                        _marco, v1, v2 = self.uv_params[method]
+                        x1, x2 = (self._leer_x(v) for v in (v1, v2))
+                        if x1 is None or x2 is None:
+                            return
+                        if method == 'dos_puntos' and x1 == x2:
+                            messagebox.showwarning("Referencias iguales",
+                                                   "Para la recta hacen falta dos valores de X distintos.")
+                            return
+                        processing_steps['params'] = {'x1': x1, 'x2': x2}
                     if method == 'airpls':
                         lam_value = self.airpls_lam.get()
                         p_value = self.airpls_p.get()
@@ -858,6 +1049,7 @@ class MainAppWindow:
             return False
 
         from . import data_exporter
+        con_normalizado = getattr(self, 'exportar_normalizado', False)
         rutas = data_exporter.rutas_de_salida(file_path)
         rutas_entrada = sorted({s['ruta'] for s in self.loaded_spectra if s.get('ruta')})
         existentes, coinciden = data_exporter.comprobar_salidas(list(rutas.values()), rutas_entrada)
@@ -879,17 +1071,23 @@ class MainAppWindow:
             self.status_var.set(f"Exportando {len(spectra_to_export)} espectros a Excel...")
             self.root.update_idletasks()
             data_exporter.export_to_excel(spectra_to_export, rutas['excel'], sobrescribir=bool(existentes),
-                                          rutas_entrada=rutas_entrada)
+                                          rutas_entrada=rutas_entrada, con_normalizado=con_normalizado)
 
             self.status_var.set("Generando archivo para Origin...")
             self.root.update_idletasks()
             x_compartida = data_exporter.export_to_origin(
                 spectra_to_export, rutas['origin'], decimal=decimal,
-                sobrescribir=bool(existentes), rutas_entrada=rutas_entrada)
+                sobrescribir=bool(existentes), rutas_entrada=rutas_entrada, con_normalizado=con_normalizado)
 
             self.status_var.set("¡Exportación completada con éxito!")
             estructura = ("una columna X común y una Y por espectro" if x_compartida else
                           "pares de columnas X Y por espectro (las rejillas X no coinciden; no se ha interpolado)")
+            if con_normalizado:
+                estructura += ", cada Y seguida de su normalizada"
+            sin_normalizar = data_exporter.no_normalizables(spectra_to_export) if con_normalizado else []
+            nota = ("\n\nSin columna normalizada (se ha dejado vacía):\n"
+                    + "\n".join(f"• {n}: {m}" for n, m in sin_normalizar[:10])) if sin_normalizar else ""
+            designacion = "XYY" if con_normalizado else "XY"
             messagebox.showinfo(
                 "Éxito",
                 f"Los {len(spectra_to_export)} espectros seleccionados se han guardado en:\n\n"
@@ -897,7 +1095,7 @@ class MainAppWindow:
                 f"• {os.path.basename(rutas['origin'])} ({estructura}; decimal '{decimal}')\n\n"
                 "En Origin: las filas 1, 2 y 3 son nombre largo, unidades y comentarios. "
                 "Si Origin no las reconoce solo, indícalo en las opciones de importación ASCII"
-                + ("." if x_compartida else " y pon la designación de columnas en (XY)."))
+                + ("." if x_compartida else f" y pon la designación de columnas en ({designacion}).") + nota)
 
             self.processing_applied = False
             return True
@@ -908,9 +1106,13 @@ class MainAppWindow:
             return False
 
     def _preguntar_decimal_origin(self):
-        """Pregunta el separador decimal del archivo para Origin. None si se cancela."""
+        """
+        Opciones de exportación: separador decimal para Origin (se devuelve;
+        None si se cancela) y columna normalizada (queda en
+        self.exportar_normalizado).
+        """
         ventana = tk.Toplevel(self.root)
-        ventana.title("Exportar para Origin")
+        ventana.title("Opciones de exportación")
         ventana.transient(self.root)
         ventana.resizable(False, False)
         eleccion = tk.StringVar(value=getattr(self, 'decimal_origin', ','))
@@ -922,11 +1124,18 @@ class MainAppWindow:
         ttk.Radiobutton(marco, text="Punto (1.5): Windows en inglés u Origin configurado con punto", variable=eleccion, value='.').pack(anchor="w")
         ttk.Label(marco, text="Origin usa por defecto el separador de la configuración regional de Windows.",
                   style='Suave.TLabel').pack(anchor="w", pady=(8, 10))
+        ttk.Separator(marco, orient="horizontal").pack(fill="x", pady=(0, 10))
+        con_normalizado = tk.BooleanVar(value=getattr(self, 'exportar_normalizado', False))
+        ttk.Checkbutton(marco, text="Añadir una columna normalizada (y / máximo) a cada espectro",
+                        variable=con_normalizado).pack(anchor="w")
+        ttk.Label(marco, text="Se normalizan los datos exportados: los procesados si los hay; si no, los crudos.",
+                  style='Suave.TLabel').pack(anchor="w", pady=(2, 10))
         botones = ttk.Frame(marco)
         botones.pack(fill="x")
 
         def aceptar():
             resultado['valor'] = eleccion.get()
+            self.exportar_normalizado = con_normalizado.get()
             ventana.destroy()
 
         ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="right", padx=4)
@@ -1047,6 +1256,7 @@ class MainAppWindow:
                 return
 
         self.loaded_spectra.clear()
+        self._apagar_eleccion_anclas()
         if self.plotter:
             self.plotter.limpiar()
         if hasattr(self, 'scrollable_frame'):
