@@ -93,8 +93,14 @@ archivos de medida.
   = nombre largo, unidades, comentarios; X común o pares X Y; sin interpolar).
   Nunca sobrescribe sin permiso ni escribe sobre archivos de entrada.
   `originpro` sigue pendiente.
-- `manage_repo.py`, `update.py`, `repo/`, `assets/metadata/root.json`:
-  actualizaciones con tufup (pendiente de revisar; ver más abajo).
+- Actualizaciones (tufup), ver «Actualizaciones y releases» más abajo:
+  `src/actualizador.py` (comprobar, descargar y verificar, instalar al
+  cerrar), `src/actualizacion_ui.py` (diálogos, barra de estado, menú
+  Ayuda > Buscar actualizaciones…), `empaquetar.py` (PyInstaller),
+  `publicar.py` (firmar y preparar la release; solo lo ejecuta el usuario),
+  `repo/` (metadatos firmados), `assets/metadata/root.json` (raíz de
+  confianza que viaja dentro del programa) y
+  `.github/workflows/empaquetar.yml`.
 - Tests en `tests/` con pytest (`requirements-dev.txt`). Los archivos
   sintéticos se generan con `tests/fixtures/generar_sinteticos.py`.
 
@@ -127,8 +133,41 @@ archivos de medida.
   "Rotar claves de tufup y regenerar metadatos"); el nuevo `root.json`
   caduca el 06-12-2027. Copia de seguridad fuera del repo, en
   `~/spectraconverter-keystore-backup`. Firmar releases lo hace el usuario.
-- Las releases de GitHub no incluyen los metadatos de tufup, así que el
-  actualizador probablemente nunca ha funcionado. El `root.json` de `main`
-  caducó el 01-10-2026.
-- `update.py` tiene `REPO_URL` con `TU_USUARIO` y llama a una CLI de tufup
-  que no está verificada; parece un borrador.
+- Las instalaciones de la 4.0.1 no pueden actualizarse solas (su código de
+  actualización estaba roto): hay que instalar a mano una vez la primera
+  versión con el actualizador nuevo.
+- El paquete de macOS es solo para Apple Silicon y está firmado ad hoc (sin
+  cuenta de desarrollador de Apple): la primera vez hay que abrirlo con clic
+  derecho > Abrir. Las actualizaciones no tienen ese problema.
+
+## Actualizaciones y releases
+
+- El programa lee los metadatos firmados y los paquetes de
+  `https://github.com/mariosalises/SpectraConverter/releases/latest/download/`.
+  Cada release lleva en plano todos los `N.root.json`, `timestamp.json`,
+  `snapshot.json`, `targets.json` y un paquete por sistema
+  (`SpectraConverter-windows-X.Y.Z.tar.gz`, `SpectraConverter-macos-X.Y.Z.tar.gz`).
+  Los dos sistemas comparten repositorio y claves; el nombre del paquete
+  distingue el sistema.
+- Solo funciona en la versión empaquetada. Al arrancar comprueba en silencio;
+  Ayuda > Buscar actualizaciones… lo hace a mano y enseña los errores. La
+  descarga va en segundo plano y se verifica (firma y hash); la instalación
+  se hace al cerrar con un script que espera a que el programa termine.
+  macOS sustituye el `.app` entero; Windows copia encima con robocopy (sin
+  borrar nada).
+- Metadatos y descargas en la carpeta de datos del usuario
+  (`%LOCALAPPDATA%\SpectraConverter`, `~/Library/Application Support/SpectraConverter`).
+- Publicar una versión: subir `version.py`; empaquetar en los dos sistemas
+  (`empaquetar.py`, o el workflow «Empaquetar» de Actions); y el usuario,
+  en su ordenador, `venv/bin/python publicar.py version <tar.gz de macOS>
+  <tar.gz de Windows>`, que firma con `keystore/` y deja la release en
+  `publicacion/vX.Y.Z/` con la orden de `gh` para subirla. Añadir también
+  los `-instalar.zip` para las instalaciones nuevas.
+- Las firmas caducan al año (`.tufup-repo-config`):
+  `publicar.py caducidad` lo muestra y `publicar.py renovar [--root]` las
+  renueva; hay que subir los metadatos nuevos a la última release. Si
+  caducan, los programas instalados dejan de actualizarse hasta que se
+  renueven.
+- Tests: `tests/test_actualizador.py` monta un repositorio con claves de
+  prueba en una carpeta temporal y un servidor HTTP local. Nunca usar
+  `keystore/` en pruebas.

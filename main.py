@@ -17,61 +17,12 @@ if len(clean_sys_path) < original_path_count:
 # --- FIN DEL PARCHE ---
 # =============================================================================
 
-import os
-import tempfile
-import threading
 import tkinter as tk
-from tkinter import messagebox
 from tkinterdnd2 import TkinterDnD
 from src.utils import resource_path
 from PIL import Image, ImageTk
 
 
-# --- INICIO DEL CÓDIGO DE TUFUP ---
-def check_for_updates_async(root):
-    """Comprueba actualizaciones en segundo plano para no bloquear el arranque."""
-
-    def worker():
-        try:
-            from tufup.client import Client
-            from version import __version__
-
-            app_name = "SpectraConverter"
-
-            if getattr(sys, "frozen", False):
-                current_dir = os.path.dirname(sys.executable)
-            else:
-                current_dir = os.path.dirname(__file__)
-
-            metadata_dir = tempfile.mkdtemp()
-            local_metadata_dir = os.path.join(current_dir, "metadata")
-
-            client = Client(
-                app_name=app_name,
-                app_version=__version__,
-                repo_url='https://github.com/mariosalises/SpectraConverter/releases/latest/download',
-                current_dir=current_dir,
-                metadata_dir=metadata_dir,
-                local_metadata_dir=local_metadata_dir
-            )
-
-            if client.check_for_updates():
-                latest_version = client.get_latest_version()
-
-                def ask_and_update():
-                    if messagebox.askyesno(
-                        "Actualización Disponible",
-                        f"Hay una nueva versión ({latest_version}) disponible. ¿Quieres descargar e instalar?"
-                    ):
-                        threading.Thread(target=client.update, daemon=True).start()
-
-                root.after(0, ask_and_update)
-
-        except Exception as e:
-            print(f"Advertencia: No se pudo comprobar actualizaciones: {e}")
-
-    threading.Thread(target=worker, daemon=True).start()
-# --- FIN DEL CÓDIGO DE TUFUP ---
 
 
 class SplashScreen(tk.Toplevel):
@@ -151,14 +102,13 @@ def main():
         # se importa aquí: se precarga en segundo plano con la ventana ya abierta.
         from src.ui import MainAppWindow, precargar_modulos_pesados
 
-        MainAppWindow(root)
+        ventana = MainAppWindow(root)
         splash.destroy()
         root.deiconify()
         root.after(200, precargar_modulos_pesados)
-
-        if getattr(sys, 'frozen', False):
-            # Se retrasa para priorizar una apertura inmediata de la interfaz.
-            root.after(1500, lambda: check_for_updates_async(root))
+        # Solo hace algo en la versión empaquetada; se retrasa para que la
+        # ventana se abra antes. Si no hay red, no molesta.
+        root.after(3000, ventana.actualizaciones.comprobar)
 
     root.after(1, launch_main_app)
     root.mainloop()
