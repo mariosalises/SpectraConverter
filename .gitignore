@@ -32,3 +32,6 @@ Thumbs.db
 
 # Claves privadas de firma de tufup: NUNCA subir al repositorio
 keystore/
+
+# Archivos de las releases que prepara publicar.py
+publicacion/

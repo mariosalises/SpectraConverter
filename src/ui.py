@@ -83,6 +83,12 @@ class MainAppWindow:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_closing)
 
+        from version import __version__
+        from .actualizacion_ui import GestorActualizaciones
+        self.version = __version__
+        self.actualizaciones = GestorActualizaciones(self.root, __version__, self.status_var.set)
+        self.root.bind('<<SalirParaActualizar>>', lambda _e: self._salir_para_actualizar())
+
     def set_window_icon(self):
         icon_path = resource_path('assets/app_icon.ico')
         try:
@@ -1167,6 +1173,7 @@ class MainAppWindow:
             app_menu = tk.Menu(self.menu_bar, name='apple', tearoff=0)
             self.menu_bar.add_cascade(menu=app_menu)
             app_menu.add_command(label="Acerca de Spectra Converter", command=self._show_about_dialog)
+            app_menu.add_command(label="Buscar actualizaciones…", command=self._buscar_actualizaciones)
             app_menu.add_separator()
             self.root.createcommand('tk::mac::Quit', self._on_closing)
             self.root.createcommand('tk::mac::ShowHelp', self._mostrar_formatos)
@@ -1198,6 +1205,7 @@ class MainAppWindow:
         ayuda = tk.Menu(self.menu_bar, name='help', tearoff=0)
         self.menu_bar.add_cascade(label="Ayuda", menu=ayuda)
         ayuda.add_command(label="Archivos que se pueden leer", command=self._mostrar_formatos)
+        ayuda.add_command(label="Buscar actualizaciones…", command=self._buscar_actualizaciones)
         if not mac:
             ayuda.add_separator()
             ayuda.add_command(label="Acerca de Spectra Converter", command=self._show_about_dialog)
@@ -1278,7 +1286,7 @@ class MainAppWindow:
     def _show_about_dialog(self):
         messagebox.showinfo(
             "Acerca de Spectra Converter",
-            "Spectra Converter v4.0\n\nUna herramienta para facilitar el análisis de espectros.\nCreada con cariño y mucho Python.\n \nDesarrollada por Mario Sánchez como parte de Quicap AI Innovations. La distribución está permitida siempre que esté sujeta al uso académico y no comercial.\n \nPara dudas o sugerencias me puedes encontrar en RRSS en @mariosalises.\n"
+            f"Spectra Converter {self.version}\n\nUna herramienta para facilitar el análisis de espectros.\nCreada con cariño y mucho Python.\n \nDesarrollada por Mario Sánchez como parte de Quicap AI Innovations. La distribución está permitida siempre que esté sujeta al uso académico y no comercial.\n \nPara dudas o sugerencias me puedes encontrar en RRSS en @mariosalises.\n"
         )
 
     def _on_reset_processing(self):
@@ -1294,9 +1302,22 @@ class MainAppWindow:
         self.status_var.set("Procesamiento restablecido a los datos originales.")
         self.processing_applied = False
 
+    def _buscar_actualizaciones(self):
+        self.actualizaciones.comprobar(manual=True)
+
+    def _salir_para_actualizar(self):
+        self._on_closing()
+        if self.root.winfo_exists():
+            # El usuario ha cancelado el cierre: se instalará al cerrar, sin reabrir.
+            self.actualizaciones.reiniciar_al_salir = False
+
+    def _cerrar(self):
+        self.actualizaciones.antes_de_salir()
+        self.root.destroy()
+
     def _on_closing(self):
         if not self.processing_applied:
-            self.root.destroy()
+            self._cerrar()
             return
 
         response = messagebox.askyesnocancel(
@@ -1307,6 +1328,6 @@ class MainAppWindow:
 
         if response is True:
             if self._on_export():
-                self.root.destroy()
+                self._cerrar()
         elif response is False:
-            self.root.destroy()
+            self._cerrar()
