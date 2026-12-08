@@ -179,6 +179,23 @@ def test_titulos_de_los_ejes_editables(app, tmp_path):
     p.cambiar_titulos('', '')                      # vacío = el nombre del archivo
     assert p.ax.get_xlabel() == 'Wavelength (nm)'
     assert p.titulo_valido('a $x') and p.titulo_valido(r'$\frac{$') and not p.titulo_valido('precio \\$5')
+    # Un clic sobre el título del eje Y abre el editor con ese campo listo.
+    p.canvas.draw()
+    caja = p.ax.yaxis.label.get_window_extent(p.canvas.get_renderer())
+
+    class Clic:
+        x, y = (caja.x0 + caja.x1) / 2, (caja.y0 + caja.y1) / 2
+        inaxes, xdata, ydata, dblclick, button = None, None, None, False, 1
+        canvas = p.canvas
+
+    assert p._titulo_bajo_raton(Clic) == 'y'
+    abiertas = []
+    p.editar_ejes, original = (lambda foco='x': abiertas.append(foco)), p.editar_ejes
+    p._al_pulsar(Clic)
+    p.editar_ejes = original
+    assert abiertas == ['y']
+    Clic.x, Clic.y = 1, 1                           # en una esquina: nada
+    assert p._titulo_bajo_raton(Clic) is None
     p.cambiar_titulos('Otro', '')
     p.limpiar()                                    # carpeta nueva: vuelven los del archivo
     assert p.titulo_x is None

@@ -88,7 +88,7 @@ class SpectraPlotter:
         self.coordenadas = tk.StringVar(value="")
         ttk.Label(barra, textvariable=self.coordenadas, style='Suave.TLabel', width=30,
                   anchor='e').pack(side=tk.RIGHT)
-        self.ayuda = ttk.Label(barra, text="Rueda: zoom  ·  doble clic: ajustar", style='Suave.TLabel')
+        self.ayuda = ttk.Label(barra, text="Rueda: zoom  ·  doble clic: ajustar  ·  clic en un título: editarlo", style='Suave.TLabel')
         self.ayuda.pack(side=tk.RIGHT, padx=(0, 12))
 
         self.canvas.mpl_connect('motion_notify_event', self._al_mover_raton)
@@ -97,6 +97,7 @@ class SpectraPlotter:
         self.canvas.mpl_connect('button_press_event', self._al_pulsar)
         # Tk 9 en macOS: el trackpad envía <TouchpadScroll>, no la rueda que escucha matplotlib.
         self._ultimo_punto = None
+        self._mano_en_titulo = False
         try:
             self.canvas.get_tk_widget().bind('<TouchpadScroll>', self._al_deslizar_trackpad)
         except tk.TclError:
@@ -181,7 +182,25 @@ class SpectraPlotter:
             factor = min(max(1.01 ** dy, 0.8), 1.25)
             self._zoom_en(*self._ultimo_punto, factor)
 
+    def _titulo_bajo_raton(self, evento):
+        """'x' o 'y' si el ratón está sobre el título de ese eje; si no, None."""
+        for eje, etiqueta in (('x', self.ax.xaxis.label), ('y', self.ax.yaxis.label)):
+            try:
+                if etiqueta.get_visible() and etiqueta.get_text() and etiqueta.contains(evento)[0]:
+                    return eje
+            except Exception:   # noqa: BLE001 — sin dibujar aún, etc.
+                pass
+        return None
+
     def _al_mover_raton(self, evento):
+        # Mano sobre los títulos de los ejes: se editan con un clic.
+        sobre_titulo = self._titulo_bajo_raton(evento) is not None
+        if sobre_titulo != self._mano_en_titulo:
+            self._mano_en_titulo = sobre_titulo
+            try:
+                self.canvas.get_tk_widget().configure(cursor='hand2' if sobre_titulo else '')
+            except tk.TclError:
+                pass
         dentro = evento.inaxes is self.ax and evento.xdata is not None
         self._ultimo_punto = (evento.xdata, evento.ydata) if dentro else None
         if dentro:
@@ -197,6 +216,10 @@ class SpectraPlotter:
         self._zoom_en(evento.xdata, evento.ydata, factor)
 
     def _al_pulsar(self, evento):
+        eje = self._titulo_bajo_raton(evento) if getattr(evento, 'button', 1) == 1 else None
+        if eje is not None:
+            self.editar_ejes(foco=eje)
+            return
         if evento.inaxes is not self.ax or self._modo_actual() is not None:
             return
         if self._al_elegir_ancla is not None and evento.xdata is not None and evento.dblclick:
@@ -234,7 +257,7 @@ class SpectraPlotter:
                     self._modo(modo)
             self.ayuda.configure(text="Clic: añadir ancla  ·  clic derecho: quitar la más cercana")
         else:
-            self.ayuda.configure(text="Rueda: zoom  ·  doble clic: ajustar")
+            self.ayuda.configure(text="Rueda: zoom  ·  doble clic: ajustar  ·  clic en un título: editarlo")
 
     def mostrar_anclas(self, xs):
         """Dibuja las anclas como líneas verticales discontinuas."""
@@ -351,7 +374,7 @@ class SpectraPlotter:
             pass
         self.canvas.draw_idle()
 
-    def editar_ejes(self):
+    def editar_ejes(self, foco='x'):
         ventana = tk.Toplevel(self.canvas.get_tk_widget())
         ventana.title("Títulos de los ejes")
         ventana.transient(self.canvas.get_tk_widget().winfo_toplevel())
@@ -365,8 +388,9 @@ class SpectraPlotter:
             ttk.Label(marco, text=texto).grid(row=fila, column=0, sticky="w", pady=4, padx=(0, 10))
             entrada = ttk.Entry(marco, textvariable=var, width=42)
             entrada.grid(row=fila, column=1, sticky="ew", pady=4)
-            if fila == 0:
+            if fila == (1 if foco == 'y' else 0):
                 entrada.focus_set()
+                entrada.select_range(0, tk.END)
         ttk.Label(marco, text="Para subíndices y superíndices usa $...$, por ejemplo: "
                               "ε (M$^{-1}$ cm$^{-1}$) o λ$_{exc}$ (nm). "
                               "Déjalo vacío para volver al nombre del archivo.",
