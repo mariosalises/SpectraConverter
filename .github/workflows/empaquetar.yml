@@ -4,12 +4,23 @@
 #
 # Se lanza a mano (Actions > Empaquetar > Run workflow) o al subir una
 # etiqueta vX.Y.Z. Los paquetes quedan como artefactos de la ejecución.
+# En las PR que tocan el empaquetado o la interfaz se empaqueta solo Windows,
+# para probar el instalador antes de publicar (los minutos de macOS cuestan
+# diez veces más).
 name: Empaquetar
 
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - 'empaquetar.py'
+      - 'instalador.iss'
+      - 'main.py'
+      - 'src/tema.py'
+      - 'src/ui.py'
+      - '.github/workflows/empaquetar.yml'
 
 permissions:
   contents: read
@@ -19,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest"]') || fromJSON('["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     # Si algo se cuelga, que no gaste horas de minutos de GitHub (los de
     # macOS cuentan diez veces en los repositorios privados).
@@ -44,6 +55,15 @@ jobs:
         timeout-minutes: 15
         run: python -m pytest tests/ -q -p no:warnings -o faulthandler_timeout=120
 
+      # Para el instalador de Windows (suele venir ya en las máquinas de GitHub).
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
       - name: Empaquetar
         run: python empaquetar.py
 
@@ -53,4 +73,5 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*-instalar.zip
+            dist/*-instalar.exe
           if-no-files-found: error

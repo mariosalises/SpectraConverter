@@ -87,10 +87,21 @@ def main():
     from src.nombre_mac import poner_nombre
     poner_nombre("Spectra Converter")   # en macOS, en vez de «Python» en la barra de menús
 
-    root = TkinterDnD.Tk()
     if sys.platform == 'win32':
-        # En macOS el escalado por defecto ya es el correcto (Retina incluido).
-        root.tk.call('tk', 'scaling', 1.0)
+        # El programa se dibuja a la resolución real de la pantalla (texto
+        # nítido) y Tk ajusta el tamaño de letra a los ppp: con el 150 % de
+        # Windows, la letra sale un 50 % más grande, como en el resto de
+        # programas. Antes se forzaba «tk scaling 1» y la letra salía pequeña.
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+    root = TkinterDnD.Tk()
     root.withdraw()
 
     splash = SplashScreen(root)

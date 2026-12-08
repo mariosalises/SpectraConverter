@@ -11,8 +11,10 @@ Resultado en dist/:
 - Windows: carpeta SpectraConverter\\ con SpectraConverter.exe.
 - SpectraConverter-<sistema>-X.Y.Z.tar.gz: lo que firma `publicar.py` para
   el actualizador.
-- SpectraConverter-<sistema>-X.Y.Z-instalar.zip: para la primera
-  instalación (se descarga de la release, se descomprime y listo).
+- Para la primera instalación: SpectraConverter-macos-X.Y.Z-instalar.zip
+  (se descomprime y se arrastra a Aplicaciones) y
+  SpectraConverter-windows-X.Y.Z-instalar.exe (instalador; necesita Inno
+  Setup 6 en el Windows donde se empaqueta).
 
 Los .tar.gz son lo que luego firma `publicar.py`. Se usa tar (no zip) porque
 conserva los permisos y los enlaces simbólicos del paquete de macOS.
@@ -95,11 +97,55 @@ def empaquetar_mac():
     return app, _comprimir(app, 'macos')
 
 
+def _info_version_windows():
+    """Archivo de versión del .exe (Propiedades > Detalles): nombre, versión y autor."""
+    partes = [int(n) for n in __version__.split('.')[:3]] + [0]
+    while len(partes) < 4:
+        partes.insert(-1, 0)
+    tupla = tuple(partes[:4])
+    texto = f'''VSVersionInfo(
+  ffi=FixedFileInfo(filevers={tupla}, prodvers={tupla}),
+  kids=[StringFileInfo([StringTable('0C0A04B0', [
+    StringStruct('CompanyName', 'Mario Sánchez'),
+    StringStruct('FileDescription', 'Spectra Converter'),
+    StringStruct('FileVersion', '{__version__}'),
+    StringStruct('InternalName', 'SpectraConverter'),
+    StringStruct('OriginalFilename', 'SpectraConverter.exe'),
+    StringStruct('ProductName', 'Spectra Converter'),
+    StringStruct('ProductVersion', '{__version__}')])]),
+    VarFileInfo([VarStruct('Translation', [0x0C0A, 1200])])]
+)
+'''
+    ruta = RAIZ / 'build' / 'version_windows.txt'
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(texto, encoding='utf-8')
+    return ruta
+
+
+def _iscc():
+    """Compilador de Inno Setup (ISCC.exe), donde suele instalarse."""
+    import os
+    candidatos = [shutil.which('iscc')]
+    for base in (os.environ.get('ProgramFiles(x86)'), os.environ.get('ProgramFiles'),
+                 os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs')):
+        if base:
+            candidatos.append(os.path.join(base, 'Inno Setup 6', 'ISCC.exe'))
+    for c in candidatos:
+        if c and os.path.exists(c):
+            return c
+    sys.exit('No se encuentra Inno Setup 6 (ISCC.exe). Instálalo desde https://jrsoftware.org/isdl.php '
+             'o con «winget install JRSoftware.InnoSetup».')
+
+
 def empaquetar_windows():
-    _pyinstaller(['--name', NOMBRE_WINDOWS, '--icon', str(RAIZ / 'assets' / 'app_icon.ico')])
+    _pyinstaller(['--name', NOMBRE_WINDOWS, '--icon', str(RAIZ / 'assets' / 'app_icon.ico'),
+                  '--version-file', str(_info_version_windows())])
     carpeta = RAIZ / 'dist' / NOMBRE_WINDOWS
-    zip_ = RAIZ / 'dist' / f'SpectraConverter-windows-{__version__}-instalar'
-    shutil.make_archive(str(zip_), 'zip', root_dir=carpeta.parent, base_dir=carpeta.name)
+    # Instalador: acceso en el menú Inicio y en el escritorio; nadie tiene
+    # que abrir el .exe desde su carpeta (fuera de ella no funciona).
+    subprocess.run([_iscc(), '/Q', f'/DVersion={__version__}', f'/DOrigen={carpeta}',
+                    f"/DSalida={RAIZ / 'dist'}", f"/DIcono={RAIZ / 'assets' / 'app_icon.ico'}",
+                    str(RAIZ / 'instalador.iss')], check=True)
     return carpeta, _comprimir(carpeta, 'windows')
 
 

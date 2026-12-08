@@ -161,8 +161,16 @@ archivos de medida.
   (`empaquetar.py`, o el workflow «Empaquetar» de Actions); y el usuario,
   en su ordenador, `venv/bin/python publicar.py version <tar.gz de macOS>
   <tar.gz de Windows>`, que firma con `keystore/` y deja la release en
-  `publicacion/vX.Y.Z/` con la orden de `gh` para subirla. Añadir también
-  los `-instalar.zip` para las instalaciones nuevas.
+  `publicacion/vX.Y.Z/` con la orden de `gh` para subirla. Añadir también,
+  para las instalaciones nuevas, `SpectraConverter-macos-X.Y.Z-instalar.zip`
+  y el instalador de Windows `SpectraConverter-windows-X.Y.Z-instalar.exe`
+  (Inno Setup, `instalador.iss`: se instala sin administrador en
+  `%LOCALAPPDATA%\Programs\Spectra Converter` con acceso en el menú
+  Inicio). El .exe no funciona fuera de su carpeta (PyInstaller en modo
+  carpeta): por eso el instalador.
+- Tamaño en Windows: el programa declara que gestiona los ppp (texto
+  nítido) y los tamaños fijos en píxeles pasan por `tema.escala`/`_px`.
+  No volver a forzar `tk scaling`.
 - Las firmas caducan al año (`.tufup-repo-config`):
   `publicar.py caducidad` lo muestra y `publicar.py renovar [--root]` las
   renueva; hay que subir los metadatos nuevos a la última release. Si

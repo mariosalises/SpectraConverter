@@ -25,6 +25,7 @@ leído, cada X repetida y cada ambigüedad queda en la lista de avisos.
 from dataclasses import dataclass, field
 import math
 import os
+import bisect
 import re
 
 import pandas as pd
@@ -197,6 +198,38 @@ def _separar_unidad(texto):
     return Columna(texto)
 
 
+_SALTOS = '\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029'
+_RE_SALTO_EDITOR = re.compile(f'\r\n|[{_SALTOS}]')                 # como str.splitlines
+_RE_SALTO_NORMAL = re.compile(f'\r\r\n|\r\n|[{_SALTOS}]')
+_RE_SALTO_LFCR = re.compile(f'\r\r\n|\n\r|\r\n|[{_SALTOS}]')
+
+
+def _partir_lineas(texto):
+    """
+    Parte el texto en líneas como str.splitlines, salvo dos saltos raros que
+    splitlines (y un editor) ven como dos saltos, con una línea vacía falsa
+    detrás de cada línea:
+    - «\n\r» (al revés de lo normal), como los .asc de algunos
+      espectrofotómetros: solo si todos los «\r» del archivo van así.
+    - «\r\r\n», de programas de Windows que escriben «\r\n» en modo texto.
+    Esos cuentan como un solo salto. Devuelve (líneas, números): números[i]
+    es el número de la línea i tal como sale en un editor (Bloc de notas,
+    VS Code...), para que los avisos señalen la línea que verá el usuario.
+    """
+    lfcr = '\n\r' in texto and texto.count('\r') == texto.count('\n\r')
+    patron = _RE_SALTO_LFCR if lfcr else _RE_SALTO_NORMAL
+    cortes = [m.end() for m in _RE_SALTO_EDITOR.finditer(texto)]
+    lineas, numeros, pos = [], [], 0
+    for m in patron.finditer(texto):
+        lineas.append(texto[pos:m.start()])
+        numeros.append(bisect.bisect_right(cortes, pos) + 1)
+        pos = m.end()
+    if pos < len(texto):
+        lineas.append(texto[pos:])
+        numeros.append(bisect.bisect_right(cortes, pos) + 1)
+    return lineas, numeros
+
+
 def _metadatos(lineas, sep):
     meta = {}
 
@@ -275,17 +308,33 @@ def _vacias_admitidas(campos):
     return not vacias or vacias == [0] or (len(campos) % 2 == 0 and vacias == list(range(0, len(campos), 2)))
 
 
-def _nombres_de_columna(lineas, inicio, k, sep, dec, avisos):
+def _hacia_arriba(lineas, desde, doble_espacio):
+    """
+    Índices de las líneas encima de `desde`, de abajo arriba, hasta la
+    primera línea vacía. Con doble espacio se salta una vacía suelta (dos
+    seguidas sí cortan).
+    """
+    idx = desde - 1
+    while idx >= 0:
+        if not lineas[idx].strip():
+            if not (doble_espacio and idx > 0 and lineas[idx - 1].strip()):
+                return
+            idx -= 1
+        yield idx
+        idx -= 1
+
+
+def _nombres_de_columna(lineas, num, inicio, k, sep, dec, avisos, doble_espacio=False):
     """
     Busca la línea de nombres encima del bloque de datos. Se saltan las
     líneas de datos truncadas (avisadas aparte) y se admite una fila de
     unidades entre los nombres y los datos.
+    Con doble espacio (una línea vacía entre cada dato) se salta también
+    una línea vacía suelta entre los nombres y los datos.
     Devuelve (columnas, celdas originales, índice nombres, índice unidades).
     """
     unidades, linea_unidades = None, None
-    for idx in range(inicio - 1, -1, -1):
-        if not lineas[idx].strip():
-            break
+    for idx in _hacia_arriba(lineas, inicio, doble_espacio):
         campos = _campos(lineas[idx], sep)
         if _es_dato_truncado(campos, k, dec):
             continue
@@ -307,8 +356,8 @@ def _nombres_de_columna(lineas, inicio, k, sep, dec, avisos):
             if unidades:
                 columnas = [Columna(c.nombre, c.unidad or u) for c, u in zip(columnas, unidades)]
                 avisos.append(
-                    f"Se han tomado los nombres de columna de la línea {idx + 1} y las unidades de la "
-                    f"línea {linea_unidades + 1}. Si la línea {idx + 1} era un dato de cabecera, revísalo.")
+                    f"Se han tomado los nombres de columna de la línea {num[idx]} y las unidades de la "
+                    f"línea {num[linea_unidades]}. Si la línea {num[idx]} era un dato de cabecera, revísalo.")
             return columnas, campos, idx, linea_unidades
         break
     if unidades:
@@ -465,7 +514,7 @@ def leer_archivo(ruta):
     if res.codificacion in ('Windows-1252', 'latin-1'):
         res.avisos.append(f"El archivo no es UTF-8; se ha leído como {res.codificacion}.")
 
-    lineas = texto.splitlines()
+    lineas, num = _partir_lineas(texto)
 
     # Elegimos la hipótesis cuyo mejor bloque tiene más líneas válidas.
     candidatos = []
@@ -503,28 +552,37 @@ def leer_archivo(ruta):
 
     validas = bloque['validas']
     inicio, fin = validas[0][0], validas[-1][0]
-    res.linea_inicio, res.linea_fin = inicio + 1, fin + 1
+    res.linea_inicio, res.linea_fin = num[inicio], num[fin]
     k = bloque['k']
 
     res.datos = pd.DataFrame([v for _, v in validas], columns=list(range(k)), dtype=float)
 
-    en_blanco = [i + 1 for i in range(inicio, fin + 1) if not lineas[i].strip()]
-    if en_blanco:
+    en_blanco = [i for i in range(inicio, fin + 1) if not lineas[i].strip()]
+    # Una línea en blanco entre cada dato, de principio a fin, es solo el
+    # formato del archivo (doble espacio): no separa bloques y no se avisa.
+    doble_espacio = (len(validas) > 2 and len(en_blanco) == len(validas) - 1
+                     and all(b - a == 2 for (a, _), (b, _) in zip(validas, validas[1:])))
+    en_blanco = [num[i] for i in en_blanco]
+    if en_blanco and not doble_espacio:
+        donde = (f"la línea {en_blanco[0]}" if len(en_blanco) == 1
+                 else f"las líneas {_rangos(en_blanco)}")
         res.avisos.append(
-            f"Hay líneas en blanco dentro de los datos (líneas {_rangos(en_blanco)}); "
-            "se han leído como un único bloque. Si eran bloques distintos, revísalo.")
+            f"Hay líneas vacías en medio de los datos ({donde}). Se han leído todos los "
+            "datos como una sola serie, sin separarlos. Si el archivo tenía varias medidas "
+            "seguidas separadas por esas líneas, revisa que no se hayan mezclado.")
 
     if bloque['danadas']:
         res.avisos.append(
             f"Se han saltado {len(bloque['danadas'])} líneas dentro de los datos que no son "
-            f"del todo numéricas (líneas {_rangos([i + 1 for i in bloque['danadas']])})."
+            f"del todo numéricas (líneas {_rangos([num[i] for i in bloque['danadas']])})."
         )
 
     # Cabecera, pie y nombres de columna.
     res.cabecera = lineas[:inicio]
     res.pie = lineas[fin + 1:]
 
-    columnas, crudos, linea_nombres, linea_unidades = _nombres_de_columna(lineas, inicio, k, sep, dec, res.avisos)
+    columnas, crudos, linea_nombres, linea_unidades = _nombres_de_columna(lineas, num, inicio, k, sep, dec, res.avisos,
+                                                                        doble_espacio)
     if columnas is None:
         columnas = [Columna(f"Columna {i + 1}") for i in range(k)]
 
@@ -538,16 +596,15 @@ def leer_archivo(ruta):
     # ("Time (s) | 0 | 60 | 120" o "Muestra_1,,Muestra_2,"): se añade al nombre de cada Y.
     linea_superior = None
     if linea_nombres is not None and sep is not None:
-        for idx in range(linea_nombres - 1, -1, -1):
-            if not lineas[idx].strip():
-                break   # una línea en blanco separa la cabecera de los nombres
+        # Una línea en blanco separa la cabecera de los nombres.
+        for idx in _hacia_arriba(lineas, linea_nombres, doble_espacio):
             etiquetas = _fila_superior(_campos(lineas[idx], sep), lineas[idx], k, columnas_x, res.x_de, dec)
             if etiquetas:
                 for j, extra in etiquetas.items():
                     columnas[j] = Columna(f"{columnas[j].nombre} · {extra}", columnas[j].unidad)
                 linea_superior = idx
                 res.avisos.append(
-                    f"La línea {idx + 1} («{lineas[idx].strip()}») se ha leído como tiempos o muestras de cada "
+                    f"La línea {num[idx]} («{lineas[idx].strip()}») se ha leído como tiempos o muestras de cada "
                     "medida y se ha añadido a sus nombres. Si era un dato de cabecera, revísalo.")
             break
     res.columnas = columnas
@@ -556,13 +613,23 @@ def leer_archivo(ruta):
     lineas_meta = [l for i, l in enumerate(res.cabecera) if i not in excluidas]
     res.metadatos = _metadatos(lineas_meta, sep)
 
-    # Líneas que parecen datos pero quedan fuera del bloque elegido.
+    # Líneas que parecen datos pero quedan fuera del bloque elegido. Un
+    # número suelto en la cabecera, separado de los datos por una línea de
+    # texto (nombres, «X Y»...), no puede ser una fila perdida de un bloque de
+    # varias columnas: es un parámetro de la cabecera y se guarda como metadato.
+    texto_encima = next((i for i in range(inicio - 1, -1, -1) if lineas[i].strip()
+                         and not _parece_datos(_campos(lineas[i], sep), dec)), None)
     fuera = []
     for i, linea in enumerate(lineas):
         if inicio <= i <= fin or i in excluidas:
             continue
-        if _parece_datos(_campos(linea, sep), dec):
-            fuera.append(i + 1)
+        campos = _campos(linea, sep)
+        if _parece_datos(campos, dec):
+            llenos = [c for c in campos if c]
+            if texto_encima is not None and i < texto_encima and len(llenos) == 1:
+                res.metadatos[f"Línea {num[i]}"] = llenos[0]
+                continue
+            fuera.append(num[i])
     if fuera:
         res.avisos.append(
             f"Hay {len(fuera)} líneas con números fuera del bloque de datos "
