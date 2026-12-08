@@ -16,7 +16,7 @@ import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 
-from .tema import FUENTES_GRAFICA, estilo_grafica
+from .tema import FUENTES_GRAFICA, escala, estilo_grafica
 
 matplotlib.rcParams['font.family'] = 'sans-serif'
 matplotlib.rcParams['font.sans-serif'] = FUENTES_GRAFICA + list(matplotlib.rcParams['font.sans-serif'])
@@ -370,7 +370,7 @@ class SpectraPlotter:
         ttk.Label(marco, text="Para subíndices y superíndices usa $...$, por ejemplo: "
                               "ε (M$^{-1}$ cm$^{-1}$) o λ$_{exc}$ (nm). "
                               "Déjalo vacío para volver al nombre del archivo.",
-                  style='Suave.TLabel', wraplength=380).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 12))
+                  style='Suave.TLabel', wraplength=int(380 * escala(ventana))).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 12))
         botones = ttk.Frame(marco)
         botones.grid(row=3, column=0, columnspan=2, sticky="e")
 

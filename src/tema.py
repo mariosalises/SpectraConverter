@@ -7,6 +7,7 @@ en Windows y en macOS, y la tipografía del sistema (Segoe UI en Windows,
 San Francisco en macOS) para que no parezca una ventana de otra época.
 """
 
+import sys
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -35,6 +36,21 @@ def _familia_sistema():
         return tkfont.nametofont('TkDefaultFont').actual('family')
     except tk.TclError:
         return 'Helvetica'
+
+
+def escala(root):
+    """
+    Cuántos píxeles de pantalla hay por píxel de diseño. Los tamaños fijos de
+    la interfaz (ventanas, paneles) están pensados para una pantalla al 100 %.
+    - macOS: 1 (Tk ya trabaja en puntos y el Retina lo resuelve el sistema).
+    - Windows: ppp / 96, es decir 1,25 al 125 %, 1,5 al 150 %…
+    """
+    if sys.platform != 'win32':
+        return 1.0
+    try:
+        return max(1.0, root.winfo_fpixels('1i') / 96.0)
+    except tk.TclError:
+        return 1.0
 
 
 def fuentes(root):
@@ -142,7 +158,7 @@ def aplicar(root):
            expand=[('selected', (0, 0, 0, 0))])
 
     st.configure('Treeview', background=c['superficie'], fieldbackground=c['superficie'],
-                 bordercolor=c['borde'], rowheight=int(f['normal'][1] * 2.2))
+                 bordercolor=c['borde'], rowheight=int(tkfont.Font(root=root, font=f['normal']).metrics('linespace') * 1.6))
     st.configure('Treeview.Heading', background=c['fondo'], foreground=c['texto_suave'],
                  font=f['negrita'], relief='flat', padding=(8, 6))
     st.map('Treeview', background=[('selected', c['acento_claro'])],

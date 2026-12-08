@@ -44,10 +44,11 @@ class MainAppWindow:
     def __init__(self, root):
         self.root = root
         self.root.title("Spectra Converter")
-        self.load_view_size = "820x600"
-        self.processing_view_size = "1240x760"
-        self.load_view_minsize = (640, 480)
-        self.processing_view_minsize = (980, 620)
+        self.escala = tema.escala(self.root)
+        self.load_view_size = self._tamano(820, 600)
+        self.processing_view_size = self._tamano(1240, 760)
+        self.load_view_minsize = self._minimo(640, 480)
+        self.processing_view_minsize = self._minimo(980, 620)
         self.root.geometry(self.load_view_size)
         self.root.minsize(self.load_view_minsize[0], self.load_view_minsize[1])
 
@@ -108,6 +109,19 @@ class MainAppWindow:
         except Exception as e:
             print(f"Advertencia: No se pudo cargar la imagen de marca de agua: {e}")
             return None
+
+    def _px(self, n):
+        """Píxeles de diseño (pantalla al 100 %) a píxeles de esta pantalla."""
+        return int(round(n * self.escala))
+
+    def _minimo(self, ancho, alto):
+        # Nunca mayor que la pantalla (portátiles pequeños con escala alta).
+        return (min(self._px(ancho), int(self.root.winfo_screenwidth() * 0.9)),
+                min(self._px(alto), int(self.root.winfo_screenheight() * 0.85)))
+
+    def _tamano(self, ancho, alto):
+        ancho, alto = self._minimo(ancho, alto)
+        return f"{ancho}x{alto}"
 
     def center_window(self):
         self.root.update_idletasks()
@@ -235,7 +249,7 @@ class MainAppWindow:
     def create_processing_widgets(self):
         from . import data_plotter
 
-        control_panel = ttk.Frame(self.processing_frame, width=370, style='Tarjeta.TFrame', padding=16)
+        control_panel = ttk.Frame(self.processing_frame, width=self._px(370), style='Tarjeta.TFrame', padding=16)
         control_panel.pack(side="left", fill="y", padx=(12, 6), pady=12)
         control_panel.pack_propagate(False)
         view_panel = ttk.Frame(self.processing_frame, style='Fondo.TFrame')
@@ -314,8 +328,8 @@ class MainAppWindow:
         self.data_table = ttk.Treeview(table_grid_frame, columns=("x", "y"), show="headings", selectmode="browse")
         self.data_table.heading("x", text="X")
         self.data_table.heading("y", text="Y")
-        self.data_table.column("x", width=200, anchor="e")
-        self.data_table.column("y", width=200, anchor="e")
+        self.data_table.column("x", width=self._px(200), anchor="e")
+        self.data_table.column("y", width=self._px(200), anchor="e")
         self.data_table.tag_configure('par', background=COLORES['fila_par'])
 
         y_scroll = ttk.Scrollbar(table_grid_frame, orient="vertical", command=self.data_table.yview)
@@ -730,7 +744,7 @@ class MainAppWindow:
                     ayuda = ("Media de los puntos entre las dos; si son iguales, un solo punto."
                              if valor == 'referencia' else
                              "Recta que pasa por el espectro en x₁ y x₂ (elige zonas sin absorción).")
-                    ttk.Label(marco, text=ayuda, style='Suave.TLabel', wraplength=260).pack(anchor="w", pady=(2, 0))
+                    ttk.Label(marco, text=ayuda, style='Suave.TLabel', wraplength=self._px(260)).pack(anchor="w", pady=(2, 0))
                     self.uv_params[valor] = (marco, v1, v2)
                     fila += 1
                 if valor == 'anclas':
@@ -762,7 +776,7 @@ class MainAppWindow:
         ttk.Label(marco, text="Valores de X separados por espacios o «;» (la coma es el decimal). "
                               "Repártelos por todo el espectro, en zonas sin absorción: con la spline, "
                               "anclas muy juntas y otras muy lejos pueden hacer que la base ondule.",
-                  style='Suave.TLabel', wraplength=260).pack(anchor="w", pady=(2, 4))
+                  style='Suave.TLabel', wraplength=self._px(260)).pack(anchor="w", pady=(2, 4))
         fila_botones = ttk.Frame(marco)
         fila_botones.pack(fill="x")
         self.boton_elegir_anclas = ttk.Button(fila_botones, text="Elegir en la gráfica",
