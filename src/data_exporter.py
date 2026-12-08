@@ -31,10 +31,19 @@ class ErrorExportacion(Exception):
 # Comprobaciones previas
 # --------------------------------------------------------------------------
 
-def rutas_de_salida(ruta_base):
-    """Rutas que genera una exportación a partir del nombre elegido."""
+def rutas_de_salida(ruta_base, formatos=('excel', 'origin')):
+    """
+    Rutas que genera una exportación a partir del nombre elegido, solo de los
+    formatos pedidos. Con los dos, el de Origin lleva «_Origin» para no
+    confundirlo; con uno solo, se llama como ha elegido el usuario.
+    """
     base, _ = os.path.splitext(ruta_base)
-    return {'excel': base + '.xlsx', 'origin': base + '_Origin' + EXTENSION_ORIGIN}
+    rutas = {}
+    if 'excel' in formatos:
+        rutas['excel'] = base + '.xlsx'
+    if 'origin' in formatos:
+        rutas['origin'] = base + ('_Origin' if 'excel' in formatos else '') + EXTENSION_ORIGIN
+    return rutas
 
 
 def _misma_ruta(a, b):
@@ -207,6 +216,12 @@ def _hoja_lectura(ws, spectra_data):
             ("Archivo", spec.get('ruta', '')),
             ("Columna X", _etiqueta(spec.get('x_col'), 'X')),
             ("Columna Y", _etiqueta(spec.get('y_col'), 'Y')),
+        ]
+        for eje in ('x', 'y'):
+            archivo = spec.get(f'{eje}_col_archivo')
+            if archivo is not None and archivo != spec.get(f'{eje}_col'):
+                filas.append((f"Columna {eje.upper()} en el archivo", archivo.etiqueta))
+        filas += [
             ("Estado", _estado(spec)),
         ]
         if lectura is not None:

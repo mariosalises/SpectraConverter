@@ -165,6 +165,20 @@ def test_comprueba_descarga_y_verifica(repo_prueba, servidor, plataforma):
     assert _actualizador(repo_prueba, url, plataforma, version='4.1.0').comprobar() is None
 
 
+def test_borra_las_descargas_ya_instaladas(repo_prueba):
+    a = _actualizador(repo_prueba, 'http://localhost:1/', 'windows', version='4.1.1')
+    descargas = a.carpeta_descargas
+    descargas.mkdir(parents=True)
+    for nombre in ('SpectraConverter-windows-4.1.0.tar.gz', 'SpectraConverter-windows-4.1.1.tar.gz',
+                   'SpectraConverter-windows-4.2.0.tar.gz', 'SpectraConverter-macos-4.0.0.tar.gz', 'otra.txt'):
+        (descargas / nombre).write_text('x')
+    (a.carpeta_extraida / 'sobra').mkdir(parents=True)
+    a._preparar()
+    assert sorted(p.name for p in descargas.iterdir()) == [
+        'SpectraConverter-macos-4.0.0.tar.gz', 'SpectraConverter-windows-4.2.0.tar.gz', 'otra.txt']
+    assert not a.carpeta_extraida.exists()
+
+
 def test_programa_antiguo_sigue_la_cadena_de_roots(repo_prueba, servidor):
     """Tras renovar root (2.root.json), un programa con el 1.root.json incluido sigue actualizando."""
     release, url = servidor

@@ -340,6 +340,13 @@ class SpectraPlotter:
 
     # ------------------------------------------------------------ Títulos de los ejes
 
+    def actualizar_titulos(self, spectra_data):
+        """Títulos automáticos (los que no ha escrito el usuario) según las columnas, sin redibujar los datos."""
+        self._titulos_auto = (_etiqueta_comun([s.get('x_col') for s in spectra_data], "X"),
+                              _etiqueta_comun([s.get('y_col') for s in spectra_data], "Y"))
+        self._poner_titulos()
+        self.canvas.draw_idle()
+
     def _poner_titulos(self):
         """Títulos del usuario (admiten $...$ para fórmulas) o, si no hay, los del archivo, tal cual."""
         auto_x, auto_y = self._titulos_auto
