@@ -94,7 +94,9 @@ class MainAppWindow:
         icon_path = resource_path('assets/app_icon.ico')
         try:
             if sys.platform == 'win32':
-                self.root.iconbitmap(icon_path)
+                # default=: también para las demás ventanas (avisos, diálogos),
+                # que si no salen con la pluma de Tk/Python.
+                self.root.iconbitmap(default=icon_path)
             else:
                 # .ico solo vale en Windows; en macOS/Linux se usa el PNG, reducido (es de 1042 px).
                 icon_path = 'assets/icono.png'

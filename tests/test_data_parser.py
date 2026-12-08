@@ -143,6 +143,51 @@ def test_crlf():
     assert valores(res) == [[400, 0.1], [401, 0.2], [402, 0.3]]
 
 
+def test_saltos_cr_cr_lf_no_son_lineas_en_blanco():
+    # Archivo con «\r\r\n»: antes salía «líneas en blanco 2, 4, 6…».
+    res = leer_archivo(fixture('cr_cr_lf.txt'))
+    assert valores(res) == [[400, 0.1], [401, 0.2], [402, 0.3], [403, 0.4]]
+    assert not any('vacías' in a for a in res.avisos), res.avisos
+    # Números de línea como los muestra un editor (ve un salto de más en cada línea).
+    assert (res.linea_inicio, res.linea_fin) == (5, 11)
+    assert [c.nombre for c in res.columnas] == ['nm', 'A']
+
+
+def test_saltos_lf_cr_no_son_lineas_en_blanco():
+    # Como el .asc de UV-Vis: cada línea termina en «\n\r».
+    res = leer_archivo(fixture('lf_cr.asc'))
+    assert valores(res) == [[1000.0, -0.0119], [998.0, -0.0123], [996.0, -0.0121], [994.0, -0.0122]]
+    assert not any('vacías' in a for a in res.avisos), res.avisos
+    assert (res.linea_inicio, res.linea_fin) == (1, 7)
+
+
+def test_doble_espacio_no_se_avisa():
+    res = leer_archivo(fixture('doble_espacio.txt'))
+    assert valores(res) == [[400, 0.1], [401, 0.2], [402, 0.3]]
+    assert not any('vacías' in a for a in res.avisos), res.avisos
+
+
+def test_hueco_de_verdad_en_los_datos_si_se_avisa():
+    res = leer_archivo(fixture('hueco_en_datos.txt'))
+    assert valores(res) == [[400, 0.1], [401, 0.2], [402, 0.3], [403, 0.4]]
+    assert any('líneas vacías' in a and '(la línea 3)' in a for a in res.avisos), res.avisos
+
+
+def test_numeros_sueltos_en_cabecera_son_metadatos():
+    # Como la cabecera de algunos fluorímetros, pero sin suponer qué significan.
+    res = leer_archivo(fixture('numeros_sueltos_cabecera.txt'))
+    assert valores(res) == [[400, 0.1], [401, 0.2], [402, 0.3]]
+    assert [c.nombre for c in res.columnas] == ['X', 'Y']
+    assert res.metadatos['Línea 1'] == '1' and res.metadatos['Línea 2'] == '3'
+    assert not any('NO se han leído' in a for a in res.avisos), res.avisos
+
+
+def test_numero_suelto_pegado_a_los_datos_se_avisa():
+    res = leer_archivo(fixture('numero_suelto_pegado.txt'))
+    assert valores(res) == [[400, 0.1], [401, 0.2], [402, 0.3]]
+    assert any('NO se han leído: líneas 2' in a for a in res.avisos), res.avisos
+
+
 @pytest.mark.parametrize('nombre', ['vacio.txt', 'solo_cabecera.txt', 'una_columna.txt'])
 def test_archivos_sin_datos_dan_error_claro(nombre):
     res = leer_archivo(fixture(nombre))

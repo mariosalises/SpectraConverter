@@ -72,6 +72,19 @@ ARCHIVOS = {
     'solo_cabecera.txt': ("Equipo: X\nSin datos\n", 'utf-8', '\n'),
     'una_columna.txt': ("400\n401\n402\n", 'utf-8', '\n'),
     'crlf.txt': ("400\t0.1\n401\t0.2\n402\t0.3\n", 'utf-8', '\r\n'),
+    # Saltos «\r\r\n», como los de algunos programas de Windows.
+    'cr_cr_lf.txt': ("Equipo: X\nnm\tA\n400\t0.1\n401\t0.2\n402\t0.3\n403\t0.4\n", 'utf-8', '\r\r\n'),
+    # Saltos «\n\r» (al revés), como el .asc de UV-Vis del usuario.
+    'lf_cr.asc': ("1000.00 -0.0119 \n998.00 -0.0123 \n996.00 -0.0121 \n994.00 -0.0122 \n", 'utf-8', '\n\r'),
+    # Una línea en blanco entre cada línea de datos.
+    'doble_espacio.txt': ("nm\tA\n\n400\t0.1\n\n401\t0.2\n\n402\t0.3\n", 'utf-8', '\r\n'),
+    # Un hueco de verdad en medio de los datos: este sí se avisa.
+    'hueco_en_datos.txt': ("400\t0.1\n401\t0.2\n\n402\t0.3\n403\t0.4\n", 'utf-8', '\n'),
+    # Números sueltos en la cabecera, separados de los datos por texto: parámetros.
+    'numeros_sueltos_cabecera.txt': ("1\n3\nRango 300:380-600\nX\tY\n400\t0.1\n401\t0.2\n402\t0.3\n",
+                                     'utf-8', '\r\n'),
+    # Un número suelto justo encima de los datos: puede ser una fila truncada, se avisa.
+    'numero_suelto_pegado.txt': ("X\tY\n5\n400\t0.1\n401\t0.2\n402\t0.3\n", 'utf-8', '\n'),
     # --- Añadidos por el verificador (también sintéticos) ---
     'csv_coma_enteros.csv': ("x,y\n400,1\n401,2\n402,3\n", 'utf-8', '\n'),
     'tab_y_espacios_mezclados.txt': ("400\t0.1\n401 0.2\n402\t0.3\n403  0.4\n", 'utf-8', '\n'),
@@ -205,6 +218,61 @@ ARCHIVOS = {
     'vf3_td_meta_rango_encima.csv': (
         "Instrumento,Cary 60\nRango (nm),200,800\nnm,A,B\n400,0.1,0.5\n401,0.2,0.4\n402,0.15,0.6\n",
         'utf-8', '\n'),
+    # --- Verificador (4ª ronda): saltos «\r\r\n» y doble espacio (sintéticos) ---
+    # Saltos mezclados escritos a mano (salto '\n' no cambia nada).
+    'vf4_mixto_crcrlf_crlf_lf.txt': (
+        "Equipo: X\r\r\nnm\tA\r\n400\t0.1\r\r\n401\t0.2\n402\t0.3\r\n403\t0.4\r\r\n", 'utf-8', '\n'),
+    # Mac clásico: solo «\r».
+    'vf4_cr_solo.txt': ("Equipo: X\nnm\tA\n400\t0.1\n401\t0.2\n402\t0.3\n", 'utf-8', '\r'),
+    'vf4_cr_cr_cr_lf.txt': ("Equipo: X\nnm\tA\n400\t0.1\n401\t0.2\n402\t0.3\n", 'utf-8', '\r\r\r\n'),
+    # UTF-16 (con BOM, lo pone el códec) y «\r\r\n».
+    'vf4_utf16_crcrlf.txt': ("Equipo: X\nnm\tA\n400\t0.1\n401\t0.2\n402\t0.3\n", 'utf-16', '\r\r\n'),
+    'vf4_latin1_crcrlf.txt': (
+        "Temperatura: 25 °C\nOperador: Muñoz\n400 0.1\n401 0.2\n402 0.3\n", 'cp1252', '\r\r\n'),
+    # Cabecera con línea en blanco, nombres, línea dañada, pie y bloque fuera.
+    'vf4_completo_lf.txt': (
+        "Equipo: Sintetico\nFecha: 2026-01-15\n\nnm\tA\n400\t0.1\n401\tNaN\n402\t0.3\n403\t0.4\n"
+        "\nFin\n5\t6\t7\n", 'utf-8', '\n'),
+    'vf4_completo_crcrlf.txt': (
+        "Equipo: Sintetico\nFecha: 2026-01-15\n\nnm\tA\n400\t0.1\n401\tNaN\n402\t0.3\n403\t0.4\n"
+        "\nFin\n5\t6\t7\n", 'utf-8', '\r\r\n'),
+    # Time-drive con fila de tiempos y pares X Y, con «\r\r\n».
+    'vf4_td_fila_de_tiempos_crcrlf.txt': (
+        "Time (s)\t0\t60\t120\nWavelength (nm)\tAbs\tAbs\tAbs\n"
+        "400\t0.1\t0.2\t0.3\n401\t0.11\t0.21\t0.31\n402\t0.12\t0.22\t0.32\n", 'utf-8', '\r\r\n'),
+    'vf4_td_pares_xy_crcrlf.csv': (
+        "Muestra_0s,,Muestra_60s,\nWavelength (nm),Abs,Wavelength (nm),Abs\n"
+        "400,0.1,400,0.2\n401,0.11,401,0.21\n402,0.12,402,0.22\n", 'utf-8', '\r\r\n'),
+    'vf4_puntoycoma_coma_crcrlf.csv': (
+        "Longitud de onda (nm);Absorbancia\n400;0,1\n401;0,2\n402;0,3\n", 'utf-8', '\r\r\n'),
+    # Doble espacio: casos límite.
+    'vf4_doble_hueco_extra.txt': ("400 0.1\n\n401 0.2\n\n\n402 0.3\n\n403 0.4\n", 'utf-8', '\n'),
+    'vf4_doble_inicio_irregular.txt': ("400 0.1\n401 0.2\n\n402 0.3\n\n403 0.4\n", 'utf-8', '\n'),
+    'vf4_doble_final_irregular.txt': ("400 0.1\n\n401 0.2\n\n402 0.3\n403 0.4\n", 'utf-8', '\n'),
+    'vf4_doble_con_espacios.txt': ("400 0.1\n  \n401 0.2\n\t\n402 0.3\n \n403 0.4\n", 'utf-8', '\n'),
+    'vf4_doble_crcrlf.txt': ("400\t0.1\n\n401\t0.2\n\n402\t0.3\n\n403\t0.4\n", 'utf-8', '\r\r\n'),
+    'vf4_doble_con_danada.txt': ("400 0.1\n\n401 NaN\n\n402 0.3\n\n403 0.4\n", 'utf-8', '\n'),
+    'vf4_doble_varias_y.txt': (
+        "nm\tA\tB\n\n400\t1\t10\n\n401\t2\t20\n\n402\t3\t30\n", 'utf-8', '\n'),
+    'vf4_dos_lineas_hueco.txt': ("400 0.1\n\n401 0.2\n", 'utf-8', '\n'),
+    # Saltos «\n\r» (LF y luego CR) y casos límite.
+    'vf4_lfcr_completo.txt': (
+        "Equipo: Sintetico\nFecha: 2026-01-15\n\nnm\tA\n400\t0.1\n401\tNaN\n402\t0.3\n403\t0.4\n"
+        "\nFin\n5\t6\t7\n", 'utf-8', '\n\r'),
+    # CRLF normal con líneas en blanco: contiene «\n\r» pero no hay que tocarlo.
+    'vf4_crlf_con_blancos.txt': (
+        "Equipo: X\n\nnm\tA\n400\t0.1\n401\t0.2\n\n402\t0.3\n", 'utf-8', '\r\n'),
+    # «\n\r» con una línea vacía de verdad («\n\r\n\r») dentro de los datos.
+    'vf4_lfcr_vacia_real.txt': ("nm\tA\n400\t0.1\n401\t0.2\n\n402\t0.3\n", 'utf-8', '\n\r'),
+    # «\n\r» sin salto al final del archivo.
+    'vf4_lfcr_sin_final.txt': ("nm\tA\n400\t0.1\n401\t0.2\n402\t0.3", 'utf-8', '\n\r'),
+    # «\n\r» con un «\r» suelto al principio (no cumple «todos los \r tras \n»).
+    'vf4_lfcr_empieza_cr.txt': ("\rnm\tA\n400\t0.1\n401\t0.2\n402\t0.3\n", 'utf-8', '\n\r'),
+    # «\n\r» con una línea «\r\n» en medio.
+    'vf4_lfcr_una_crlf.txt': ("nm\tA\n\r400\t0.1\r\n401\t0.2\n\r402\t0.3\n\r", 'utf-8', '\n'),
+    # Dos medidas seguidas con doble espacio separadas por un hueco mayor.
+    'vf4_doble_dos_series.txt': (
+        "400 0.1\n\n401 0.2\n\n402 0.3\n\n\n\n400 0.5\n\n401 0.6\n\n402 0.7\n", 'utf-8', '\n'),
 }
 
 
