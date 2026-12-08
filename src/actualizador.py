@@ -21,6 +21,7 @@ fuente no hay nada que actualizar.
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -124,12 +125,38 @@ class Actualizador:
     def _preparar(self):
         for carpeta in (self.carpeta_metadatos, self.carpeta_descargas):
             carpeta.mkdir(parents=True, exist_ok=True)
+        self._limpiar_descargas()
         destino = self.carpeta_metadatos / 'root.json'
         if not destino.exists():
             # Primera vez: se confía en el root.json que viene dentro del programa.
             if not self.root_inicial.exists():
                 raise ErrorActualizacion(f"Falta el archivo de confianza {self.root_inicial}.")
             shutil.copy(self.root_inicial, destino)
+
+    def _limpiar_descargas(self):
+        """
+        Borra lo que dejó la actualización anterior: los paquetes descargados
+        de esta versión o de otras más antiguas (ya instalados, unos 100 MB) y
+        la carpeta de la versión extraída. Solo toca archivos del programa.
+        """
+        try:
+            from packaging.version import InvalidVersion, Version
+            actual = Version(self.version_actual)
+            patron = re.compile(rf'^{re.escape(nombre_paquete(self.plataforma))}-(.+?)\.(tar\.gz|patch)$')
+            for archivo in self.carpeta_descargas.iterdir():
+                m = patron.match(archivo.name)
+                if not m or not archivo.is_file():
+                    continue
+                try:
+                    vieja = Version(m.group(1)) <= actual
+                except InvalidVersion:
+                    continue
+                if vieja:
+                    archivo.unlink(missing_ok=True)
+            if self.lista_para_instalar is None and self.carpeta_extraida.exists():
+                shutil.rmtree(self.carpeta_extraida, ignore_errors=True)
+        except Exception as e:   # noqa: BLE001 — limpiar nunca debe impedir actualizar
+            print(f"Aviso: no se pudieron borrar las descargas antiguas: {e}")
 
     def comprobar(self):
         """Versión nueva disponible (texto) o None. Lanza ErrorActualizacion si no se puede comprobar."""

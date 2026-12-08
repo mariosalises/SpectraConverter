@@ -62,6 +62,7 @@ class MainAppWindow:
         self.loaded_spectra = []
         self.plotter = None
         self.current_exp_type = None
+        self.nombres_usuario = {}   # nombres de columna escritos por el usuario
         self.last_clicked_index = None
         self.processing_applied = False
         self.current_plot_uses_processed = False
@@ -152,7 +153,7 @@ class MainAppWindow:
         self.processing_frame.pack(expand=True, fill="both")
         self._activar_menus_procesado(True)
         self.current_plot_uses_processed = False
-        self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
+        self.plotter.plot_spectra(self._con_nombres(), use_processed=False)
         self._populate_spectra_list()
         self._sync_table_selector()
         self._refresh_data_table()
@@ -328,8 +329,9 @@ class MainAppWindow:
         table_grid_frame.pack(fill="both", expand=True)
 
         self.data_table = ttk.Treeview(table_grid_frame, columns=("x", "y"), show="headings", selectmode="browse")
-        self.data_table.heading("x", text="X")
-        self.data_table.heading("y", text="Y")
+        # Un clic en la cabecera abre los nombres de las columnas.
+        self.data_table.heading("x", text="X", command=self._editar_nombres_columnas)
+        self.data_table.heading("y", text="Y", command=self._editar_nombres_columnas)
         self.data_table.column("x", width=self._px(200), anchor="e")
         self.data_table.column("y", width=self._px(200), anchor="e")
         self.data_table.tag_configure('par', background=COLORES['fila_par'])
@@ -374,6 +376,38 @@ class MainAppWindow:
 
         canvas.bind("<Enter>", activar)
         canvas.bind("<Leave>", desactivar)
+
+    # ------------------------------------------------------------ Nombres de las columnas
+
+    def _con_nombres(self, espectros=None):
+        """Espectros con los nombres de columna que se muestran y se exportan."""
+        from . import nombres_columnas
+        return nombres_columnas.aplicar(self.loaded_spectra if espectros is None else espectros,
+                                        self.current_exp_type, self.nombres_usuario)
+
+    def _columnas(self, spectrum):
+        from . import nombres_columnas
+        return nombres_columnas.efectivas(spectrum, self.current_exp_type, self.nombres_usuario)
+
+    def _nombres_cambiados(self):
+        if self.plotter is not None and self.loaded_spectra:
+            self.plotter.actualizar_titulos(self._con_nombres())
+        self._refresh_data_table()
+
+    def _editar_nombres_columnas(self):
+        if not self.loaded_spectra:
+            return None
+        from . import nombres_columnas
+        primero = self.loaded_spectra[0]
+
+        def aceptar(nuevos):
+            self.nombres_usuario = {eje: col for eje, col in nuevos.items() if col is not None}
+            self._nombres_cambiados()
+            self.status_var.set("Nombres de las columnas actualizados.")
+
+        return nombres_columnas.dialogo(
+            self.root, self._columnas(primero),
+            nombres_columnas.efectivas(primero, self.current_exp_type), aceptar, self.escala)
 
     def _marcar_experimento(self, clave):
         for k, boton in self.exp_buttons.items():
@@ -423,6 +457,7 @@ class MainAppWindow:
             return
 
         self.loaded_spectra = data_parser.etiquetas_unicas(espectros)
+        self.nombres_usuario = {}
         n_err = sum(1 for l in self.informe_lectura if not l.ok)
         n_av = sum(1 for l in self.informe_lectura if l.ok and l.avisos)
         self.status_var.set(
@@ -566,7 +601,7 @@ class MainAppWindow:
         if spectrum is None:
             return
 
-        x_col, y_col = spectrum.get('x_col'), spectrum.get('y_col')
+        x_col, y_col = self._columnas(spectrum)
         self.data_table.heading("x", text=x_col.etiqueta if x_col else "X")
         self.data_table.heading("y", text=y_col.etiqueta if y_col else "Y")
 
@@ -649,14 +684,14 @@ class MainAppWindow:
         col_idx = target_df.columns.get_loc(column_name)
         valor_anterior = target_df.iloc[row_index, col_idx]
         target_df.iloc[row_index, col_idx] = numeric_value
-        etiqueta_col = (spectrum.get('x_col') if column_name == 'x' else spectrum.get('y_col'))
+        etiqueta_col = self._columnas(spectrum)[0 if column_name == 'x' else 1]
         etiqueta_col = etiqueta_col.etiqueta if etiqueta_col else column_name.upper()
         spectrum.setdefault('ediciones', []).append(
             f"Punto {row_index + 1}, {etiqueta_col}: {valor_anterior!r} -> {numeric_value!r}")
 
         self.current_plot_uses_processed = True
         self.processing_applied = True
-        self.plotter.plot_spectra(self.loaded_spectra, use_processed=self.current_plot_uses_processed)
+        self.plotter.plot_spectra(self._con_nombres(), use_processed=self.current_plot_uses_processed)
         self._update_full_plot_visibility()
         self._refresh_data_table()
         self.status_var.set(f"Dato actualizado en '{filename}' ({column_name}).")
@@ -666,6 +701,7 @@ class MainAppWindow:
             for widget in self.options_container.winfo_children(): widget.destroy()
             self.current_exp_type = None
             self._marcar_experimento(None)
+            self._nombres_cambiados()
             self._update_options_visibility()
             self.status_var.set("Selecciona un tipo de experimento.")
             return
@@ -674,6 +710,7 @@ class MainAppWindow:
         self.status_var.set(f"Modo de procesamiento: {exp_type.upper()}")
         self.current_exp_type = exp_type
         self._marcar_experimento(exp_type)
+        self._nombres_cambiados()
 
         if exp_type == 'lumi':
             options_frame = ttk.LabelFrame(self.options_container, text="Luminiscencia", padding=10)
@@ -1026,7 +1063,7 @@ class MainAppWindow:
                 spectrum['ediciones'] = []
 
         if resultados:
-            self.plotter.plot_spectra(self.loaded_spectra, use_processed=True)
+            self.plotter.plot_spectra(self._con_nombres(), use_processed=True)
             self.current_plot_uses_processed = True
             self._update_full_plot_visibility()
             self._refresh_data_table()
@@ -1054,10 +1091,19 @@ class MainAppWindow:
             messagebox.showwarning("Sin Selección", "No has seleccionado ningún espectro para exportar.")
             return False
 
+        decimal = self._preguntar_decimal_origin()
+        if decimal is None:
+            self.status_var.set("Exportación cancelada.")
+            return False
+        formatos = getattr(self, 'exportar_formatos', ('excel', 'origin'))
+        solo_origin = formatos == ('origin',)
+
+        from . import data_exporter
         file_path = filedialog.asksaveasfilename(
-            title="Guardar como (nombre base para los archivos)",
-            defaultextension=".xlsx",
-            filetypes=[("Archivos Excel", "*.xlsx"), ("Todos los archivos", "*.*")],
+            title="Guardar como" if len(formatos) == 1 else "Guardar como (nombre base para los archivos)",
+            defaultextension=data_exporter.EXTENSION_ORIGIN if solo_origin else ".xlsx",
+            filetypes=([("Archivo para Origin", "*" + data_exporter.EXTENSION_ORIGIN)] if solo_origin
+                       else [("Archivos Excel", "*.xlsx")]) + [("Todos los archivos", "*.*")],
             initialfile="Resultados_Espectros"
         )
 
@@ -1065,14 +1111,9 @@ class MainAppWindow:
             self.status_var.set("Exportación cancelada.")
             return False
 
-        decimal = self._preguntar_decimal_origin()
-        if decimal is None:
-            self.status_var.set("Exportación cancelada.")
-            return False
-
-        from . import data_exporter
+        spectra_to_export = self._con_nombres(spectra_to_export)
         con_normalizado = getattr(self, 'exportar_normalizado', False)
-        rutas = data_exporter.rutas_de_salida(file_path)
+        rutas = data_exporter.rutas_de_salida(file_path, formatos)
         rutas_entrada = sorted({s['ruta'] for s in self.loaded_spectra if s.get('ruta')})
         existentes, coinciden = data_exporter.comprobar_salidas(list(rutas.values()), rutas_entrada)
         if coinciden:
@@ -1090,34 +1131,43 @@ class MainAppWindow:
             return False
 
         try:
-            self.status_var.set(f"Exportando {len(spectra_to_export)} espectros a Excel...")
-            self.root.update_idletasks()
-            data_exporter.export_to_excel(spectra_to_export, rutas['excel'], sobrescribir=bool(existentes),
-                                          rutas_entrada=rutas_entrada, con_normalizado=con_normalizado)
+            if 'excel' in rutas:
+                self.status_var.set(f"Exportando {len(spectra_to_export)} espectros a Excel...")
+                self.root.update_idletasks()
+                data_exporter.export_to_excel(spectra_to_export, rutas['excel'], sobrescribir=bool(existentes),
+                                              rutas_entrada=rutas_entrada, con_normalizado=con_normalizado)
 
-            self.status_var.set("Generando archivo para Origin...")
-            self.root.update_idletasks()
-            x_compartida = data_exporter.export_to_origin(
-                spectra_to_export, rutas['origin'], decimal=decimal,
-                sobrescribir=bool(existentes), rutas_entrada=rutas_entrada, con_normalizado=con_normalizado)
+            x_compartida = None
+            if 'origin' in rutas:
+                self.status_var.set("Generando archivo para Origin...")
+                self.root.update_idletasks()
+                x_compartida = data_exporter.export_to_origin(
+                    spectra_to_export, rutas['origin'], decimal=decimal,
+                    sobrescribir=bool(existentes), rutas_entrada=rutas_entrada, con_normalizado=con_normalizado)
 
             self.status_var.set("¡Exportación completada con éxito!")
-            estructura = ("una columna X común y una Y por espectro" if x_compartida else
-                          "pares de columnas X Y por espectro (las rejillas X no coinciden; no se ha interpolado)")
-            if con_normalizado:
-                estructura += ", cada Y seguida de su normalizada"
             sin_normalizar = data_exporter.no_normalizables(spectra_to_export) if con_normalizado else []
             nota = ("\n\nSin columna normalizada (se ha dejado vacía):\n"
                     + "\n".join(f"• {n}: {m}" for n, m in sin_normalizar[:10])) if sin_normalizar else ""
-            designacion = "XYY" if con_normalizado else "XY"
+            lineas = []
+            if 'excel' in rutas:
+                lineas.append(f"• {os.path.basename(rutas['excel'])}")
+            explicacion_origin = ""
+            if 'origin' in rutas:
+                estructura = ("una columna X común y una Y por espectro" if x_compartida else
+                              "pares de columnas X Y por espectro (las rejillas X no coinciden; no se ha interpolado)")
+                if con_normalizado:
+                    estructura += ", cada Y seguida de su normalizada"
+                lineas.append(f"• {os.path.basename(rutas['origin'])} ({estructura}; decimal '{decimal}')")
+                designacion = "XYY" if con_normalizado else "XY"
+                explicacion_origin = (
+                    "\n\nEn Origin: las filas 1, 2 y 3 son nombre largo, unidades y comentarios. "
+                    "Si Origin no las reconoce solo, indícalo en las opciones de importación ASCII"
+                    + ("." if x_compartida else f" y pon la designación de columnas en ({designacion})."))
             messagebox.showinfo(
                 "Éxito",
                 f"Los {len(spectra_to_export)} espectros seleccionados se han guardado en:\n\n"
-                f"• {os.path.basename(rutas['excel'])}\n"
-                f"• {os.path.basename(rutas['origin'])} ({estructura}; decimal '{decimal}')\n\n"
-                "En Origin: las filas 1, 2 y 3 son nombre largo, unidades y comentarios. "
-                "Si Origin no las reconoce solo, indícalo en las opciones de importación ASCII"
-                + ("." if x_compartida else f" y pon la designación de columnas en ({designacion}).") + nota)
+                + "\n".join(lineas) + explicacion_origin + nota)
 
             self.processing_applied = False
             return True
@@ -1130,7 +1180,8 @@ class MainAppWindow:
     def _preguntar_decimal_origin(self):
         """
         Opciones de exportación: separador decimal para Origin (se devuelve;
-        None si se cancela) y columna normalizada (queda en
+        None si se cancela), qué archivos guardar (queda en
+        self.exportar_formatos) y columna normalizada (queda en
         self.exportar_normalizado).
         """
         ventana = tk.Toplevel(self.root)
@@ -1141,9 +1192,27 @@ class MainAppWindow:
         resultado = {'valor': None}
         marco = ttk.Frame(ventana, padding=15)
         marco.pack(fill="both", expand=True)
+        formato = tk.StringVar(value='+'.join(getattr(self, 'exportar_formatos', ('excel', 'origin'))))
+        ttk.Label(marco, text="Qué archivos guardar:").pack(anchor="w", pady=(0, 8))
+        for texto, valor in (("Excel y Origin", 'excel+origin'), ("Solo Excel (.xlsx)", 'excel'),
+                             ("Solo Origin (.dat)", 'origin')):
+            ttk.Radiobutton(marco, text=texto, variable=formato, value=valor).pack(anchor="w")
+        ttk.Separator(marco, orient="horizontal").pack(fill="x", pady=10)
         ttk.Label(marco, text="Separador decimal en el archivo para Origin:").pack(anchor="w", pady=(0, 8))
-        ttk.Radiobutton(marco, text="Coma (1,5): Windows configurado en español", variable=eleccion, value=',').pack(anchor="w")
-        ttk.Radiobutton(marco, text="Punto (1.5): Windows en inglés u Origin configurado con punto", variable=eleccion, value='.').pack(anchor="w")
+        botones_decimal = [
+            ttk.Radiobutton(marco, text="Coma (1,5): Windows configurado en español", variable=eleccion, value=','),
+            ttk.Radiobutton(marco, text="Punto (1.5): Windows en inglés u Origin configurado con punto",
+                            variable=eleccion, value='.')]
+        for b in botones_decimal:
+            b.pack(anchor="w")
+
+        def segun_formato(*_a):
+            estado = '!disabled' if 'origin' in formato.get() else 'disabled'
+            for b in botones_decimal:
+                b.state([estado])
+
+        formato.trace_add('write', segun_formato)
+        segun_formato()
         ttk.Label(marco, text="Origin usa por defecto el separador de la configuración regional de Windows.",
                   style='Suave.TLabel').pack(anchor="w", pady=(8, 10))
         ttk.Separator(marco, orient="horizontal").pack(fill="x", pady=(0, 10))
@@ -1158,6 +1227,7 @@ class MainAppWindow:
         def aceptar():
             resultado['valor'] = eleccion.get()
             self.exportar_normalizado = con_normalizado.get()
+            self.exportar_formatos = tuple(formato.get().split('+'))
             ventana.destroy()
 
         ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="right", padx=4)
@@ -1213,6 +1283,7 @@ class MainAppWindow:
                         command=lambda: self.plotter and self.plotter.ajustar_vista())
         ver.add_command(label="Mostrar u ocultar leyenda", accelerator=f"{tecla}+L",
                         command=lambda: self.plotter and self.plotter.alternar_leyenda())
+        ver.add_command(label="Nombres de las columnas…", command=self._editar_nombres_columnas)
         ver.add_command(label="Títulos de los ejes…", command=lambda: self.plotter and self.plotter.editar_ejes())
 
         if mac:
@@ -1229,7 +1300,7 @@ class MainAppWindow:
         # Entradas que solo tienen sentido con espectros cargados.
         self._menus_procesado = [(archivo, "Exportar…"), (archivo, "Ver avisos de lectura")] + [
             (ver, e) for e in ("Gráfico", "Tabla de datos", "Ajustar vista", "Mostrar u ocultar leyenda",
-                               "Títulos de los ejes…")]
+                               "Nombres de las columnas…", "Títulos de los ejes…")]
 
         atajos = {'o': self._abrir_carpeta, 'e': self._on_export, '1': lambda: self._ir_a_pestana(0),
                   '2': lambda: self._ir_a_pestana(1), '0': lambda: self.plotter and self.plotter.ajustar_vista(),
@@ -1283,6 +1354,8 @@ class MainAppWindow:
 
         self.loaded_spectra.clear()
         self._apagar_eleccion_anclas()
+        self.current_exp_type = None
+        self._marcar_experimento(None)
         if self.plotter:
             self.plotter.limpiar()
         if hasattr(self, 'scrollable_frame'):
@@ -1311,7 +1384,7 @@ class MainAppWindow:
             spec['procesado'] = ''
             spec['ediciones'] = []
         
-        self.plotter.plot_spectra(self.loaded_spectra, use_processed=False)
+        self.plotter.plot_spectra(self._con_nombres(), use_processed=False)
         self.current_plot_uses_processed = False
         self._update_full_plot_visibility()
         self._refresh_data_table()
