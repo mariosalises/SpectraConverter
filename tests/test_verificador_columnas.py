@@ -542,8 +542,8 @@ def test_bloqueo_tambien_en_la_funcion_de_exportar(tmp_path):
 
 
 def test_rutas_de_salida_casos_raros(tmp_path):
-    assert data_exporter.rutas_de_salida('a/R', ('origin',)) == {'origin': os.path.join('a', 'R.dat')}
-    assert data_exporter.rutas_de_salida('a/R.v2.xlsx', ('excel',)) == {'excel': os.path.join('a', 'R.v2.xlsx')}
+    assert data_exporter.rutas_de_salida('a/R', ('origin',)) == {'origin': 'a/R.dat'}
+    assert data_exporter.rutas_de_salida('a/R.v2.xlsx', ('excel',)) == {'excel': 'a/R.v2.xlsx'}
     assert data_exporter.rutas_de_salida('a/R.xlsx', ()) == {}
 
 
