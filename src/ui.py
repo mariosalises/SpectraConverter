@@ -409,6 +409,16 @@ class MainAppWindow:
             self.root, self._columnas(primero),
             nombres_columnas.efectivas(primero, self.current_exp_type), aceptar, self.escala)
 
+    def _vaciar_opciones(self):
+        """
+        Quita las opciones del experimento. Tk no encoge solo un marco que se
+        queda vacío: sin esto conservaba el alto de las opciones de UV-Vis y
+        la lista de espectros quedaba comprimida.
+        """
+        for widget in self.options_container.winfo_children():
+            widget.destroy()
+        self.options_container.configure(height=1)
+
     def _marcar_experimento(self, clave):
         for k, boton in self.exp_buttons.items():
             boton.configure(style='Elegido.TButton' if k == clave else 'Big.TButton')
@@ -698,7 +708,7 @@ class MainAppWindow:
     
     def _show_processing_options(self, exp_type):
         if hasattr(self, 'current_exp_type') and self.current_exp_type == exp_type and self.options_container.winfo_children():
-            for widget in self.options_container.winfo_children(): widget.destroy()
+            self._vaciar_opciones()
             self.current_exp_type = None
             self._marcar_experimento(None)
             self._nombres_cambiados()
@@ -706,7 +716,7 @@ class MainAppWindow:
             self.status_var.set("Selecciona un tipo de experimento.")
             return
 
-        for widget in self.options_container.winfo_children(): widget.destroy()
+        self._vaciar_opciones()
         self.status_var.set(f"Modo de procesamiento: {exp_type.upper()}")
         self.current_exp_type = exp_type
         self._marcar_experimento(exp_type)
@@ -1362,8 +1372,7 @@ class MainAppWindow:
             for widget in self.scrollable_frame.winfo_children():
                 widget.destroy()
         if hasattr(self, 'options_container'):
-            for widget in self.options_container.winfo_children():
-                widget.destroy()
+            self._vaciar_opciones()
         
         self.status_var.set("Listo para cargar archivos.")
         self.processing_applied = False
