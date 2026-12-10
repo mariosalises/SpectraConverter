@@ -199,3 +199,28 @@ def test_titulos_de_los_ejes_editables(app, tmp_path):
     p.cambiar_titulos('Otro', '')
     p.limpiar()                                    # carpeta nueva: vuelven los del archivo
     assert p.titulo_x is None
+
+
+def test_la_lista_de_espectros_recupera_su_alto(app, tmp_path, monkeypatch):
+    # Tras abrir las opciones de UV-Vis, cargar otra carpeta o quitar el tipo
+    # dejaba el hueco de las opciones y la lista de espectros comprimida.
+    carpeta = copiar(tmp_path, 'crlf.txt')
+    monkeypatch.setattr(app.ui.messagebox, 'askokcancel', lambda *a, **k: True)
+    monkeypatch.setattr(app, 'on_drop_zone_click', lambda _e: None)
+    app.process_folder(str(carpeta))
+    app.root.update()
+    vacio = app.options_container.winfo_reqheight()
+    app._show_processing_options('uvvis')
+    app.root.update()
+    con_opciones = app.options_container.winfo_reqheight()
+    assert con_opciones > vacio + 50
+    app._return_to_load_view()
+    app.process_folder(str(carpeta))
+    app.root.update()
+    assert app.options_container.winfo_reqheight() == vacio
+    app._show_processing_options('uvvis')
+    app.root.update()
+    assert app.options_container.winfo_reqheight() == con_opciones   # vuelven a verse enteras
+    app._show_processing_options('uvvis')                             # quitar el tipo
+    app.root.update()
+    assert app.options_container.winfo_reqheight() == vacio
