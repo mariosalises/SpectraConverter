@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
 
 RAIZ = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(RAIZ))
@@ -57,6 +58,23 @@ def _comprimir(carpeta, plataforma):
     with tarfile.open(destino, 'w:gz', format=tarfile.PAX_FORMAT) as tar:
         tar.add(carpeta, arcname='.')
     return destino
+
+
+def comprimir_app(app, zip_):
+    """
+    Zip del .app para instalarlo. ditto conserva los enlaces simbólicos y la
+    firma. Sin atributos extendidos: en un Mac cada archivo lleva alguno
+    (com.apple.provenance) y ditto los guardaría como archivos «._…» que al
+    descomprimir quedan dentro del .app, rompen la firma y macOS dice que
+    está «dañado» (pasó con la 4.1.2, empaquetada en local).
+    """
+    subprocess.run(['ditto', '-c', '-k', '--norsrc', '--noextattr', '--noqtn', '--noacl', '--keepParent',
+                    str(app), str(zip_)], check=True)
+    with zipfile.ZipFile(zip_) as z:
+        sobrantes = [n for n in z.namelist() if '/._' in n or n.startswith(('._', '__MACOSX'))]
+    if sobrantes:
+        zip_.unlink()
+        raise RuntimeError(f'El zip lleva metadatos de macOS que romperían la firma: {sobrantes[:3]}')
 
 
 def empaquetar_mac():
@@ -90,10 +108,9 @@ def empaquetar_mac():
     sobrante = RAIZ / 'dist' / NOMBRE_VISIBLE
     if sobrante.is_dir():
         shutil.rmtree(sobrante)
-    # ditto conserva los enlaces simbólicos y la firma del .app.
     zip_ = RAIZ / 'dist' / f'SpectraConverter-macos-{__version__}-instalar.zip'
     zip_.unlink(missing_ok=True)
-    subprocess.run(['ditto', '-c', '-k', '--keepParent', str(app), str(zip_)], check=True)
+    comprimir_app(app, zip_)
     return app, _comprimir(app, 'macos')
 
 
