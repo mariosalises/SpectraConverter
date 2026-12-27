@@ -40,6 +40,10 @@ def precargar_modulos_pesados():
     threading.Thread(target=trabajo, name="precarga", daemon=True).start()
 
 
+# Milisegundos sin teclear para aplicar un valor escrito.
+_ESPERA_AL_ESCRIBIR = 600
+
+
 class MainAppWindow:
     def __init__(self, root):
         self.root = root
@@ -62,6 +66,11 @@ class MainAppWindow:
         self.loaded_spectra = []
         self.plotter = None
         self.current_exp_type = None
+        self._aplicar_pendiente = None      # after() de la aplicación al escribir un valor
+        self._avisos_en_estado = False      # avisos de parámetros en la barra, sin ventana
+        self._opciones_previas = {}         # opciones que corresponden a lo que se ve
+        self._restaurando_opciones = False
+        self._apartados = {}                # procesado quitado por faltar valores: {espectro: (datos, texto)}
         self.nombres_usuario = {}   # nombres de columna escritos por el usuario
         self.last_clicked_index = None
         self.processing_applied = False
@@ -265,10 +274,8 @@ class MainAppWindow:
                    command=self._on_export).pack(side="bottom", fill="x", pady=(8, 0))
         botones = ttk.Frame(action_frame)
         botones.pack(side="bottom", fill="x")
-        ttk.Button(botones, text="Aplicar", command=self._on_apply_processing).pack(
-            side="left", fill="x", expand=True, padx=(0, 4))
-        ttk.Button(botones, text="Restablecer", command=self._on_reset_processing).pack(
-            side="left", fill="x", expand=True, padx=(4, 0))
+        # No hay botón «Aplicar»: cada opción se aplica al pulsarla.
+        ttk.Button(botones, text="Restablecer", command=self._on_reset_processing).pack(fill="x")
 
         contenido = ttk.Frame(control_panel)
         contenido.pack(side="top", fill="both", expand=True)
@@ -415,6 +422,7 @@ class MainAppWindow:
         queda vacío: sin esto conservaba el alto de las opciones de UV-Vis y
         la lista de espectros quedaba comprimida.
         """
+        self._cancelar_pendiente()
         for widget in self.options_container.winfo_children():
             widget.destroy()
         self.options_container.configure(height=1)
@@ -728,14 +736,15 @@ class MainAppWindow:
             options_frame.columnconfigure(1, weight=1)
 
             self.lumi_normalize = tk.BooleanVar(value=False)
-            ttk.Checkbutton(options_frame, text="Normalizar al máximo (0 a 1)", variable=self.lumi_normalize).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+            ttk.Checkbutton(options_frame, text="Normalizar al máximo (0 a 1)", variable=self.lumi_normalize,
+                            command=self._al_pulsar_opcion).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
             
             smoothing_label = ttk.Label(options_frame, text="Suavizado", style='Seccion.TLabel')
             smoothing_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 5))
             self.smoothing_method = tk.StringVar(value="none")
-            ttk.Radiobutton(options_frame, text="Sin Suavizado", variable=self.smoothing_method, value="none", command=self._update_options_visibility).grid(row=2, column=0, sticky="w")
-            ttk.Radiobutton(options_frame, text="Promedio Móvil", variable=self.smoothing_method, value="moving_average", command=self._update_options_visibility).grid(row=3, column=0, sticky="w")
-            ttk.Radiobutton(options_frame, text="Savitzky-Golay", variable=self.smoothing_method, value="savgol", command=self._update_options_visibility).grid(row=4, column=0, sticky="w")
+            ttk.Radiobutton(options_frame, text="Sin Suavizado", variable=self.smoothing_method, value="none", command=self._al_pulsar_opcion).grid(row=2, column=0, sticky="w")
+            ttk.Radiobutton(options_frame, text="Promedio Móvil", variable=self.smoothing_method, value="moving_average", command=self._al_pulsar_opcion).grid(row=3, column=0, sticky="w")
+            ttk.Radiobutton(options_frame, text="Savitzky-Golay", variable=self.smoothing_method, value="savgol", command=self._al_pulsar_opcion).grid(row=4, column=0, sticky="w")
             
             self.ma_params_frame = ttk.Frame(options_frame, style='TFrame')
             ttk.Label(self.ma_params_frame, text="Ventana:").pack(side="left", padx=(10, 5))
@@ -778,7 +787,7 @@ class MainAppWindow:
                     ("min", "Restar el mínimo"),
                     ("airpls", "airPLS automático")):
                 ttk.Radiobutton(options_frame, text=texto, variable=self.baseline_method, value=valor,
-                                command=self._update_options_visibility).grid(row=fila, column=0, sticky="w")
+                                command=self._al_pulsar_opcion).grid(row=fila, column=0, sticky="w")
                 fila += 1
                 if valor in ('referencia', 'dos_puntos'):
                     marco = ttk.Frame(options_frame)
@@ -812,7 +821,115 @@ class MainAppWindow:
                         side="left", padx=(4, 0))
                     fila += 1
 
+        self._vigilar_parametros()
+        self._guardar_opciones()
         self._update_options_visibility()
+
+    # ------------------------------------------------------------ Aplicar al pulsar
+
+    def _variables_opciones(self):
+        """(variables que eligen el procesado, variables con sus valores) del panel abierto."""
+        if self.current_exp_type == 'lumi':
+            return ([self.lumi_normalize, self.smoothing_method],
+                    [self.ma_window, self.sg_window, self.sg_order])
+        if self.current_exp_type == 'uvvis':
+            valores = [v for _m, v1, v2 in self.uv_params.values() for v in (v1, v2) if v is not None]
+            return [self.baseline_method], valores + [self.anclas_modo, self.airpls_lam, self.airpls_p]
+        return [], []
+
+    def _vigilar_parametros(self):
+        """Los valores se aplican solos poco después de escribirlos, o al momento con Intro."""
+        for v in self._variables_opciones()[1]:
+            v.trace_add('write', lambda *_a: self._programar_aplicacion())
+        pila = [self.options_container]
+        while pila:
+            w = pila.pop()
+            pila.extend(w.winfo_children())
+            if w.winfo_class() in ('TEntry', 'TSpinbox'):
+                for tecla in ('<Return>', '<KP_Enter>'):
+                    w.bind(tecla, lambda _e: self._on_apply_processing())
+
+    def _leer_opciones(self):
+        # getvar y no .get(): un campo a medio escribir no es un número y .get() fallaría.
+        elegir, valores = self._variables_opciones()
+        return {str(v): self.root.getvar(str(v)) for v in elegir + valores}
+
+    def _guardar_opciones(self):
+        """Las opciones actuales pasan a ser las que corresponden a lo que se ve."""
+        self._opciones_previas = self._leer_opciones()
+        self._apartados = {}
+
+    def _restaurar_opciones(self):
+        """Vuelve a las opciones anteriores y al procesado que se quitó mientras faltaban valores."""
+        self._restaurando_opciones = True
+        try:
+            for nombre, valor in self._opciones_previas.items():
+                self.root.setvar(nombre, valor)
+        finally:
+            self._restaurando_opciones = False
+        self._update_options_visibility()
+        recuperar = [s for s in self.loaded_spectra
+                     if s['filename'] in self._apartados and s.get('processed_dataframe') is None]
+        for s in recuperar:
+            s['processed_dataframe'], s['procesado'] = self._apartados[s['filename']]
+        self._apartados = {}
+        if recuperar:
+            self._redibujar_procesado()
+
+    def _cancelar_pendiente(self):
+        """Devuelve True si había una aplicación pendiente."""
+        if self._aplicar_pendiente is None:
+            return False
+        self.root.after_cancel(self._aplicar_pendiente)
+        self._aplicar_pendiente = None
+        return True
+
+    def _programar_aplicacion(self):
+        # Mientras se eligen anclas en la gráfica no se redibuja (se perdería el zoom): al terminar.
+        if self._restaurando_opciones or (self.plotter and self.plotter._al_elegir_ancla is not None):
+            return
+        self._cancelar_pendiente()
+        self._aplicar_pendiente = self.root.after(_ESPERA_AL_ESCRIBIR, self._aplicar_escrito)
+
+    def _terminar_pendiente(self, avisar=True):
+        """Aplica ya lo que aún no se ha aplicado. False si no se puede; None si no había nada."""
+        pendiente = self._cancelar_pendiente()
+        if self.plotter and self.plotter._al_elegir_ancla is not None:
+            self._apagar_eleccion_anclas()
+            pendiente = pendiente or bool(self.anclas_var.get().strip())
+        return self._on_apply_processing(avisar=avisar, avisar_fallos=avisar) if pendiente else None
+
+    def _aplicar_escrito(self):
+        self._aplicar_pendiente = None
+        self._on_apply_processing(avisar=False, avisar_fallos=False)
+
+    def _al_pulsar_opcion(self):
+        self._update_options_visibility()
+        self._on_apply_processing(avisar=False)
+
+    def _avisar(self, titulo, texto):
+        """Aviso sobre lo elegido: en una ventana o, si se está escribiendo, en la barra de estado."""
+        if self._avisos_en_estado:
+            self.status_var.set(f"{titulo}: {' '.join(texto.split())}")
+        else:
+            messagebox.showwarning(titulo, texto)
+
+    def _quitar_procesado(self, espectros):
+        """Deja en crudo estos espectros (salvo los editados a mano) y redibuja si cambia algo."""
+        cambian = [s for s in espectros if s.get('processed_dataframe') is not None and not s.get('ediciones')]
+        for s in cambian:
+            s['processed_dataframe'] = None
+            s['procesado'] = ''
+        if cambian:
+            self._redibujar_procesado()
+
+    def _redibujar_procesado(self):
+        hay = any(s.get('processed_dataframe') is not None for s in self.loaded_spectra)
+        self.current_plot_uses_processed = hay
+        self.processing_applied = hay
+        self.plotter.plot_spectra(self._con_nombres(), use_processed=hay)
+        self._update_full_plot_visibility()
+        self._refresh_data_table()
 
     # ------------------------------------------------------------ Puntos de anclaje
 
@@ -862,12 +979,15 @@ class MainAppWindow:
 
     def _alternar_elegir_anclas(self):
         if self.plotter._al_elegir_ancla is None:
+            self._cancelar_pendiente()   # se aplicará al terminar
             self.view_notebook.select(0)
             self.plotter.elegir_anclas(self._al_elegir_ancla)
             self.boton_elegir_anclas.configure(text="Terminar", style='HerramientaActiva.TButton')
-            self.status_var.set("Haz clic en la gráfica para añadir anclas; clic derecho para quitar la más cercana.")
+            self.status_var.set("Haz clic en la gráfica para añadir anclas; clic derecho para quitar la más cercana. "
+                                "«Terminar» las aplica.")
         else:
             self._apagar_eleccion_anclas()
+            self._on_apply_processing(avisar=False)
 
     def _apagar_eleccion_anclas(self):
         if self.plotter:
@@ -911,12 +1031,12 @@ class MainAppWindow:
         numeros = self._numeros_anclas(self.anclas_var.get())
         malos = [p for p, v in numeros if v is None]
         if malos:
-            messagebox.showwarning("Anclas no válidas", "No son números válidos: " + ", ".join(malos))
+            self._avisar("Anclas no válidas", "No son números válidos: " + ", ".join(malos))
             return None
         # "700,800" sería 700,8: casi seguro eran dos anclas separadas con coma.
         dudosos = [p for p, _v in numeros if re.fullmatch(r'[+-]?\d+,\d{3}', p)]
         if dudosos:
-            messagebox.showwarning(
+            self._avisar(
                 "¿Anclas separadas con coma?",
                 "La coma es el separador decimal: " + ", ".join(f"«{p}»" for p in dudosos)
                 + " se leería como un solo número con decimales.\n\n"
@@ -924,7 +1044,7 @@ class MainAppWindow:
             return None
         valores = sorted({v for _p, v in numeros})
         if len(valores) < 2:
-            messagebox.showwarning("Faltan anclas",
+            self._avisar("Faltan anclas",
                                    "Pon al menos dos puntos de anclaje en zonas sin absorción "
                                    "(escríbelos o elígelos en la gráfica).")
             return None
@@ -934,7 +1054,7 @@ class MainAppWindow:
         """Valor de X escrito en un campo (admite coma decimal). None, avisando, si no vale."""
         texto = variable.get().strip()
         if not texto:
-            messagebox.showwarning("Faltan referencias",
+            self._avisar("Faltan referencias",
                                    "Escribe los valores de X de referencia (por ejemplo, 700 y 800).")
             return None
         try:
@@ -942,7 +1062,7 @@ class MainAppWindow:
         except ValueError:
             valor = None
         if valor is None or not math.isfinite(valor):
-            messagebox.showwarning("Referencia no válida",
+            self._avisar("Referencia no válida",
                                    f"«{texto}» no es un número válido. Usa, por ejemplo, 700 o 700,5.")
             return None
         return valor
@@ -978,11 +1098,8 @@ class MainAppWindow:
             if is_uvvis and self.baseline_method.get() == 'airpls': self.airpls_params_frame.grid()
             else: self.airpls_params_frame.grid_remove()
         
-    def _on_apply_processing(self):
-        if not self.loaded_spectra or self.current_exp_type is None:
-            messagebox.showwarning("Sin Selección", "Por favor, carga datos y selecciona un tipo de experimento primero.")
-            return
-
+    def _pasos_elegidos(self):
+        """Procesado elegido en el panel, o None (avisando) si le falta o le sobra algo."""
         processing_steps = {}
         try:
             if self.current_exp_type == 'lumi':
@@ -994,8 +1111,8 @@ class MainAppWindow:
                         processing_steps['params'] = {'window': self.ma_window.get()}
                     elif method == 'savgol':
                         if self.sg_window.get() <= self.sg_order.get():
-                            messagebox.showwarning("Parámetro Inválido", "En Savitzky-Golay, la 'Ventana' debe ser mayor que el 'Orden Pol.'")
-                            return
+                            self._avisar("Parámetro Inválido", "En Savitzky-Golay, la 'Ventana' debe ser mayor que el 'Orden Pol.'")
+                            return None
                         processing_steps['params'] = {'window': self.sg_window.get(), 'order': self.sg_order.get()}
 
             elif self.current_exp_type == 'uvvis':
@@ -1005,60 +1122,91 @@ class MainAppWindow:
                     if method == 'anclas':
                         anclas = self._leer_anclas()
                         if anclas is None:
-                            return
+                            return None
                         processing_steps['params'] = {
                             'anclas': anclas, 'modo': 'spline' if self.anclas_modo.get() == "Spline" else 'lineal'}
                     if method in ('referencia', 'dos_puntos'):
                         _marco, v1, v2 = self.uv_params[method]
                         x1, x2 = (self._leer_x(v) for v in (v1, v2))
                         if x1 is None or x2 is None:
-                            return
+                            return None
                         if method == 'dos_puntos' and x1 == x2:
-                            messagebox.showwarning("Referencias iguales",
-                                                   "Para la recta hacen falta dos valores de X distintos.")
-                            return
+                            self._avisar("Referencias iguales",
+                                         "Para la recta hacen falta dos valores de X distintos.")
+                            return None
                         processing_steps['params'] = {'x1': x1, 'x2': x2}
                     if method == 'airpls':
                         lam_value = self.airpls_lam.get()
                         p_value = self.airpls_p.get()
-                        if lam_value <= 0:
-                            messagebox.showwarning("Parámetro Inválido", "En airPLS, 'Suavidad (λ)' debe ser mayor que 0.")
-                            return
+                        if not (math.isfinite(lam_value) and lam_value > 0):
+                            self._avisar("Parámetro Inválido", "En airPLS, 'Suavidad (λ)' debe ser un número mayor que 0.")
+                            return None
                         if not 0 < p_value < 1:
-                            messagebox.showwarning("Parámetro Inválido", "En airPLS, 'Asimetría (p)' debe estar entre 0 y 1.")
-                            return
+                            self._avisar("Parámetro Inválido", "En airPLS, 'Asimetría (p)' debe estar entre 0 y 1.")
+                            return None
                         processing_steps['params'] = {'lam': lam_value, 'p': p_value}
         
         except (ValueError, tk.TclError) as e:
-            messagebox.showerror("Error de Parámetro", f"Valor de parámetro inválido: {e}")
-            return
-        
-        if not any(processing_steps.values()):
-            self._on_reset_processing()
-            self.status_var.set("Ningún procesamiento seleccionado.")
-            return
+            self._avisar("Error de Parámetro", f"Valor de parámetro inválido: {e}")
+            return None
+        return processing_steps
 
-        selected_filenames = {filename for filename, var in self.spectra_vars.items() if var.get()}
-        if not selected_filenames:
-            messagebox.showinfo("Sin Selección", "Ningún espectro está seleccionado para procesar.")
-            return
+    def _on_apply_processing(self, avisar=True, avisar_fallos=True):
+        """
+        Aplica lo elegido a los espectros marcados. Lo que se ve corresponde
+        siempre a las opciones: si faltan valores o no se puede aplicar, esos
+        espectros se quedan en crudo.
+        avisar: ventanas si falta un valor o no vale (si no, en la barra de estado).
+        avisar_fallos: ventana con los espectros que no se han podido procesar.
+        Devuelve False si no se ha aplicado (valores no válidos o el usuario no quiere).
+        """
+        self._cancelar_pendiente()
+        self._avisos_en_estado = not avisar
+        try:
+            if not self.loaded_spectra or self.current_exp_type is None:
+                self._avisar("Sin Selección", "Por favor, carga datos y selecciona un tipo de experimento primero.")
+                return
+            objetivo = [s for s in self.loaded_spectra
+                        if s['filename'] in self.spectra_vars and self.spectra_vars[s['filename']].get()]
+            if not objetivo:
+                self._avisar("Sin Selección", "Ningún espectro está seleccionado para procesar.")
+                return
+            processing_steps = self._pasos_elegidos()
+            if processing_steps is None:
+                aviso = self.status_var.get()
+                for s in objetivo:
+                    if s.get('processed_dataframe') is not None and not s.get('ediciones'):
+                        self._apartados.setdefault(s['filename'], (s['processed_dataframe'], s.get('procesado', '')))
+                self._quitar_procesado(objetivo)
+                self.status_var.set(aviso)
+                return False
+        finally:
+            self._avisos_en_estado = False
 
-        from . import data_processor
-
-        objetivo = [s for s in self.loaded_spectra if s['filename'] in selected_filenames]
         con_ediciones = [s['filename'] for s in objetivo if s.get('ediciones')]
         if con_ediciones and not messagebox.askyesno(
                 "Ediciones manuales",
                 "Estos espectros tienen valores editados a mano que se perderán al volver a procesar "
                 "(el procesado parte siempre de los datos crudos):\n\n" + "\n".join(con_ediciones)
                 + "\n\n¿Continuar?", icon='warning'):
+            self._restaurar_opciones()
+            return False
+        self._guardar_opciones()
+
+        if not any(processing_steps.values()):
+            for spectrum in objetivo:
+                spectrum['ediciones'] = []
+            self._quitar_procesado(objetivo)
+            self.status_var.set("Sin procesado: se muestran los datos originales de los espectros marcados.")
             return
+
+        from . import data_processor
 
         self.status_var.set(f"Aplicando procesamiento a {len(objetivo)} espectros...")
         self.root.update_idletasks()
 
         # Se calcula todo antes de tocar nada: si un espectro falla, los demás
-        # se procesan y el que falla se queda como estaba, avisando.
+        # se procesan y el que falla se queda sin procesar, avisando.
         resultados, fallos = {}, []
         for spectrum in objetivo:
             try:
@@ -1072,22 +1220,29 @@ class MainAppWindow:
                 spectrum['procesado'] = descripcion
                 spectrum['ediciones'] = []
 
-        if resultados:
-            self.plotter.plot_spectra(self._con_nombres(), use_processed=True)
-            self.current_plot_uses_processed = True
-            self._update_full_plot_visibility()
-            self._refresh_data_table()
-            self.processing_applied = True
+        # Un fallo no deja a la vista el procesado anterior, que ya no es el elegido.
+        for spectrum in objetivo:
+            if spectrum['filename'] not in resultados and not spectrum.get('ediciones'):
+                spectrum['processed_dataframe'] = None
+                spectrum['procesado'] = ''
+        self._redibujar_procesado()
         if fallos:
             self.status_var.set(f"Procesados {len(resultados)} de {len(objetivo)} espectros; {len(fallos)} sin procesar.")
-            messagebox.showwarning(
-                "Procesado incompleto",
-                "Estos espectros NO se han procesado y se quedan como estaban:\n\n" + "\n".join(fallos[:15])
-                + (f"\n... y {len(fallos) - 15} más" if len(fallos) > 15 else ""))
+            if avisar_fallos:
+                messagebox.showwarning(
+                    "Procesado incompleto",
+                    "Estos espectros NO se han procesado y se quedan con los datos crudos "
+                    "(o con sus valores editados a mano):\n\n" + "\n".join(fallos[:15])
+                    + (f"\n... y {len(fallos) - 15} más" if len(fallos) > 15 else ""))
+            else:
+                self.status_var.set(f"{len(fallos)} de {len(objetivo)} espectros sin procesar. {fallos[0]}")
         else:
             self.status_var.set("Procesamiento aplicado con éxito.")
 
     def _on_export(self):
+        # Lo recién escrito y las anclas a medio elegir también cuentan.
+        if self._terminar_pendiente() is False:
+            return False
         if not self.loaded_spectra:
             messagebox.showwarning("Sin Datos", "No hay datos cargados para exportar.")
             return False
@@ -1388,6 +1543,15 @@ class MainAppWindow:
         )
 
     def _on_reset_processing(self):
+        """Todos los espectros a los datos originales y las opciones, sin nada elegido."""
+        self._cancelar_pendiente()
+        if self.current_exp_type == 'uvvis':
+            self.baseline_method.set('none')
+        elif self.current_exp_type == 'lumi':
+            self.lumi_normalize.set(False)
+            self.smoothing_method.set('none')
+        self._guardar_opciones()
+        self._update_options_visibility()
         for spec in self.loaded_spectra:
             spec['processed_dataframe'] = None
             spec['procesado'] = ''
@@ -1414,6 +1578,7 @@ class MainAppWindow:
         self.root.destroy()
 
     def _on_closing(self):
+        self._terminar_pendiente(avisar=False)
         if not self.processing_applied:
             self._cerrar()
             return
